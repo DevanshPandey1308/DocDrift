@@ -34,11 +34,13 @@ const MetricsSchema = z.object({ accepted_fixes: z.number(), rejected_fixes: z.n
   numerator: z.number(), denominator: z.number(), acceptance_rate: z.number().nullable() });
 const FeedbackSchema = z.object({ id: z.number(), finding_id: z.number(), run_id: z.number(), repository_id: z.number(),
   category: z.string(), reason: z.string().nullable(), actor_github_user_id: z.number().nullable(), created_at: z.string() });
+const FeedbackPageSchema = z.object({ items: z.array(FeedbackSchema), limit: z.number(), offset: z.number() });
 
 export type Repository = z.infer<typeof RepositorySchema>;
 export type RunSummary = z.infer<typeof RunSchema>;
 export type RunDetail = z.infer<typeof RunDetailSchema>;
 export type Finding = RunDetail["findings"][number];
+export type FeedbackEvent = z.infer<typeof FeedbackSchema>;
 export type FeedbackCategory = "fix_accepted" | "fix_rejected" | "false_positive";
 
 async function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): Promise<T> {
@@ -79,6 +81,12 @@ export async function getMetrics(repositoryId: number) {
   return MetricsSchema.parse(await unwrap(await client.GET("/repositories/{repository_id}/feedback/metrics", {
     params: { path: { repository_id: repositoryId } },
   })));
+}
+export async function getRunFeedback(runId: number) {
+  const result = await client.GET("/runs/{run_id}/feedback", {
+    params: { path: { run_id: runId }, query: { limit: 100, offset: 0 } },
+  });
+  return FeedbackPageSchema.parse(await unwrap(result)).items;
 }
 export async function submitFeedback(target: "suggestions" | "findings", id: number, category: FeedbackCategory, idempotencyKey = crypto.randomUUID()) {
   const csrf = document.cookie.split(";").map((item) => item.trim()).find((item) => item.startsWith("docdrift_csrf="))?.split("=").slice(1).join("=");

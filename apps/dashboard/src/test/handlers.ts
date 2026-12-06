@@ -10,6 +10,7 @@ export const handlers = [
   http.post(`${API}/repositories/sync`, () => HttpResponse.json({ synced_installations: 1, synced_repositories: 1 })),
   http.get(`${API}/repositories/:repository_id/runs`, () => HttpResponse.json([run])),
   http.get(`${API}/runs/:run_id`, () => HttpResponse.json(detail)),
+  http.get(`${API}/runs/:run_id/feedback`, () => HttpResponse.json({ items: [], limit: 100, offset: 0 })),
   http.get(`${API}/repositories/:repository_id/feedback/metrics`, () => HttpResponse.json({ accepted_fixes: 1, rejected_fixes: 1, false_positives: 0, numerator: 1, denominator: 2, acceptance_rate: 0.5 })),
   http.post(`${API}/suggestions/:suggestion_id/feedback`, async ({ request }) => {
     const body = await request.json() as { category: string };

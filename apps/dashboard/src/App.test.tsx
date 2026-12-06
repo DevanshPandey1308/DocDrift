@@ -49,6 +49,29 @@ describe("dashboard", () => {
     expect(await screen.findByText("Feedback recorded: fix accepted.")).toBeInTheDocument();
   });
 
+  it("shows persisted feedback again after the run screen is refreshed", async () => {
+    document.cookie = "docdrift_csrf=test-token; path=/";
+    const events: Array<{ id: number; finding_id: number; run_id: number; repository_id: number; category: string; reason: string | null; actor_github_user_id: number; created_at: string }> = [];
+    server.use(
+      http.get(`${API}/runs/:run_id/feedback`, () => HttpResponse.json({ items: events, limit: 100, offset: 0 })),
+      http.post(`${API}/suggestions/:suggestion_id/feedback`, async ({ request }) => {
+        const body = await request.json() as { category: string };
+        const event = { id: 19, finding_id: 92, run_id: 31, repository_id: 12, category: body.category, reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" };
+        events.push(event);
+        return HttpResponse.json(event);
+      }),
+    );
+    const user = userEvent.setup();
+    const firstView = mount("/runs/31");
+    await user.click(await screen.findByRole("button", { name: "Accept" }));
+    expect(await screen.findByText("Feedback recorded: fix accepted.")).toBeInTheDocument();
+    firstView.unmount();
+
+    mount("/runs/31");
+    const history = await screen.findByRole("region", { name: "Recorded maintainer feedback" });
+    expect(within(history).getByText(/fix accepted/)).toBeInTheDocument();
+  });
+
   it("reuses the same idempotency key when the maintainer retries a failed feedback request", async () => {
     document.cookie = "docdrift_csrf=test-token; path=/";
     const keys: string[] = [];

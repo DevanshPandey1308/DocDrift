@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useParams } from "react-router-dom";
-import { getMetrics, getRun, submitFeedback, type FeedbackCategory } from "../api/client";
+import { getMetrics, getRun, getRunFeedback, submitFeedback, type FeedbackCategory } from "../api/client";
 import { FindingCard } from "../components/FindingCard";
 import { Breadcrumbs, EmptyState, ErrorPanel, LoadingState, MetricCard, MetricStrip, PageHeader } from "../components/ui";
 import { formatDate } from "../utils/date";
@@ -17,6 +17,11 @@ export function RunPage() {
     queryFn: () => getMetrics(run.data!.repository_id),
     enabled: !!run.data,
   });
+  const runFeedback = useQuery({
+    queryKey: ["run-feedback", id],
+    queryFn: () => getRunFeedback(id),
+    enabled: !!run.data,
+  });
   const feedback = useMutation({
     mutationFn: ({ target, recordId, category }: { target: "suggestions" | "findings"; recordId: number; category: FeedbackCategory }) => {
       const retryKey = `${target}:${recordId}:${category}`;
@@ -28,6 +33,7 @@ export function RunPage() {
       retryKeys.current.delete(`${variables.target}:${variables.recordId}:${variables.category}`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["run", id] }),
+        queryClient.invalidateQueries({ queryKey: ["run-feedback", id] }),
         queryClient.invalidateQueries({ queryKey: ["metrics"] }),
         queryClient.invalidateQueries({ queryKey: ["overview"] }),
       ]);
@@ -51,6 +57,7 @@ export function RunPage() {
         <MetricCard label="Acceptance rate" value={acceptedRate} detail={metrics.isPending ? "Loading feedback outcomes" : metrics.data ? `${metrics.data.numerator} accepted / ${metrics.data.denominator} outcomes` : "Feedback metrics unavailable"} />
       </section>
       {metrics.isError && <ErrorPanel error={metrics.error} />}
+      {runFeedback.isError && <ErrorPanel error={runFeedback.error} />}
       {metrics.data && <MetricStrip label="Repository feedback outcomes" values={[
         { label: "Accepted", value: metrics.data.accepted_fixes },
         { label: "Rejected", value: metrics.data.rejected_fixes },
@@ -74,6 +81,7 @@ export function RunPage() {
           return <FindingCard
             key={finding.id}
             finding={finding}
+            feedbackHistory={runFeedback.data?.filter((event) => event.finding_id === finding.id) ?? []}
             pending={feedback.isPending}
             feedbackError={error}
             feedbackSuccess={success}

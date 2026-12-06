@@ -1,14 +1,17 @@
-import type { FeedbackCategory, Finding } from "../api/client";
+import type { FeedbackCategory, FeedbackEvent, Finding } from "../api/client";
 import { Button, FeedbackMessage, StatusBadge } from "./ui";
+import { formatDate } from "../utils/date";
 
 export function FindingCard({
   finding,
+  feedbackHistory,
   pending,
   feedbackError,
   feedbackSuccess,
   onFeedback,
 }: {
   finding: Finding;
+  feedbackHistory: FeedbackEvent[];
   pending: boolean;
   feedbackError?: string;
   feedbackSuccess?: string;
@@ -26,6 +29,19 @@ export function FindingCard({
         </a>
       </header>
       <div className="finding-content">
+        {feedbackHistory.length > 0 && (
+          <section className="feedback-history" aria-label="Recorded maintainer feedback">
+            <p className="section-label">Recorded maintainer feedback</p>
+            <ul>
+              {feedbackHistory.map((event) => (
+                <li key={event.id}>
+                  {event.category.replaceAll("_", " ")} · {formatDate(event.created_at)}
+                  {event.reason && <span> — {event.reason}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <section aria-label="Documentation claim">
           <p className="section-label">Documentation claim</p>
           <blockquote>{finding.claim_text}</blockquote>
