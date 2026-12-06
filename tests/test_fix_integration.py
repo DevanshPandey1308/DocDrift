@@ -13,6 +13,7 @@ from docdrift_core.checkers import check_claim
 from docdrift_core.models import Evidence
 from docdrift_worker.fix_delivery import FixDeliveryMode
 from docdrift_worker.fix_integration import (
+    DeterministicDefaultFixCandidateClient,
     FixCandidateClient,
     VerifiedFixSuggestion,
     prepare_verified_fix_suggestions,
@@ -128,6 +129,66 @@ class FixIntegrationTests(unittest.TestCase):
         self.assertEqual(
             _approved_suggestion_lines([persisted_finding], [unapproved], HEAD_SHA), {}
         )
+
+    def test_deterministic_default_candidate_preserves_wording_and_verifies(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as temporary:
+            root = Path(temporary)
+            (root / "src").mkdir()
+            (root / "docs").mkdir()
+            (root / "src" / "client.py").write_text(
+                "def connect(timeout=60):\n    return timeout\n", encoding="utf-8"
+            )
+            original = "The default timeout is 30 seconds.\n"
+            (root / "docs" / "README.md").write_text(original, encoding="utf-8")
+            index = build_index(root)
+            claim = extract_markdown(original, "docs/README.md")[0]
+            finding = check_claim(claim, index)
+            if finding.verdict is not Verdict.FALSE:
+                raise AssertionError("test fixture must produce a deterministic false finding")
+
+            suggestions = cast(
+                tuple[VerifiedFixSuggestion, ...],
+                self.run_without_event_loop(
+                    prepare_verified_fix_suggestions(
+                        [finding],
+                        root,
+                        candidate_client=DeterministicDefaultFixCandidateClient(),
+                        added_markdown_lines={claim.document_path: frozenset({claim.line})},
+                        analyzed_head_sha=HEAD_SHA,
+                        current_head_sha=HEAD_SHA,
+                        code_index=index,
+                    )
+                ),
+            )
+
+        self.assertEqual(len(suggestions), 1)
+        self.assertEqual(
+            suggestions[0].replacement_line, "The default timeout is 60 seconds."
+        )
+
+    def test_deterministic_default_candidate_fails_closed_for_ambiguous_source(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as temporary:
+            root = Path(temporary)
+            (root / "src").mkdir()
+            (root / "docs").mkdir()
+            (root / "src" / "client.py").write_text(
+                "def connect(timeout=60):\n    return timeout\n"
+                "def send(timeout=90):\n    return timeout\n",
+                encoding="utf-8",
+            )
+            original = "The default timeout is 30 seconds.\n"
+            (root / "docs" / "README.md").write_text(original, encoding="utf-8")
+            index = build_index(root)
+            claim = extract_markdown(original, "docs/README.md")[0]
+            finding = check_claim(claim, index)
+
+            proposal = self.run_without_event_loop(
+                DeterministicDefaultFixCandidateClient().propose_replacement(
+                    finding, finding.evidence
+                )
+            )
+
+        self.assertIsNone(proposal)
 
     def test_failed_reverification_stale_head_and_out_of_diff_fall_back(self) -> None:
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as temporary:

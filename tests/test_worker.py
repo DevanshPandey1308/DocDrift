@@ -10,6 +10,7 @@ from arq.worker import Retry
 from docdrift_api.config import Settings
 from docdrift_api.models import RunStatus
 from docdrift_worker import worker
+from docdrift_worker.fix_integration import DeterministicDefaultFixCandidateClient
 from docdrift_worker.github import GitHubPublicationError
 
 
@@ -187,7 +188,12 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             result,
             {"run_id": 5, "state": RunStatus.COMPLETED.value, "publication": "published"},
         )
-        analyze.assert_awaited_once_with(factory, 5, checkout_component=None)
+        analyze.assert_awaited_once()
+        self.assertIsInstance(
+            analyze.call_args.kwargs["fix_candidate_client"],
+            DeterministicDefaultFixCandidateClient,
+        )
+        self.assertIsInstance(analyze.call_args.kwargs["verified_fix_sink"], list)
         publish.assert_awaited_once()
 
     async def test_missing_run_is_a_safe_no_op(self) -> None:

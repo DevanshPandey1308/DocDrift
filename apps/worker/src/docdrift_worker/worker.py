@@ -16,7 +16,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .checkout import RepositoryCheckoutError
-from .fix_integration import FixCandidateClient, VerifiedFixSuggestion
+from .fix_integration import (
+    DeterministicDefaultFixCandidateClient,
+    FixCandidateClient,
+    VerifiedFixSuggestion,
+)
 from .github import GitHubPublicationError
 from .llm_provider import AnthropicDocDriftProvider, RunLLMControls
 from .pipeline import run_analysis_pipeline
@@ -148,7 +152,11 @@ async def process_run(ctx: dict[str, Any], run_id: int) -> dict[str, str | int]:
                     timeout_seconds=ctx.get("llm_timeout_seconds", 20.0),
                 )
                 controls_by_run[run_id] = llm_controls
-        effective_fix_client = ctx.get("fix_candidate_client") or llm_controls
+        effective_fix_client = (
+            ctx.get("fix_candidate_client")
+            or llm_controls
+            or DeterministicDefaultFixCandidateClient()
+        )
         analysis_options: dict[str, Any] = {
             "checkout_component": ctx.get("checkout_component")
         }

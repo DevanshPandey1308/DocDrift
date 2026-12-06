@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import logging
 import re
 from collections.abc import Awaitable, Sequence
@@ -11,7 +12,7 @@ from typing import Protocol
 
 from docdrift_core.fix_verification import reverify_candidate_patch
 from docdrift_core.index import CodeIndex, build_index
-from docdrift_core.models import Evidence, Finding, Verdict
+from docdrift_core.models import ClaimType, Evidence, Finding, Verdict
 from docdrift_core.orchestration import GroundedVerificationClient
 from docdrift_core.patches import PatchValidationError, create_claim_patch
 
@@ -36,6 +37,80 @@ class FixCandidateClient(Protocol):
     def propose_replacement(
         self, finding: Finding, evidence: tuple[Evidence, ...]
     ) -> Awaitable[str | FixCandidateResponse | None]: ...
+
+
+class DeterministicDefaultFixCandidateClient:
+    """Propose numeric default corrections from exact indexed source evidence only."""
+
+    async def propose_replacement(
+        self, finding: Finding, evidence: tuple[Evidence, ...]
+    ) -> str | None:
+        claim = finding.claim
+        if (
+            claim.type is not ClaimType.DEFAULT
+            or finding.verdict is not Verdict.FALSE
+            or not finding.deterministic
+            or claim.expected.get("ambiguous")
+        ):
+            return None
+        expected_raw = claim.expected.get("value")
+        if not isinstance(expected_raw, str):
+            return None
+        try:
+            expected_value = ast.literal_eval(expected_raw.strip("`"))
+        except (ValueError, SyntaxError):
+            return None
+        if type(expected_value) not in (int, float):
+            return None
+
+        qualified_function = claim.expected.get("function")
+        source_defaults: list[int | float] = []
+        for item in evidence:
+            if not isinstance(item, Evidence) or not item.snippet.strip():
+                continue
+            try:
+                tree = ast.parse(item.snippet + "\n    pass\n")
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if qualified_function is not None and node.name != qualified_function:
+                    continue
+                positional = [*node.args.posonlyargs, *node.args.args]
+                positional_defaults = dict(
+                    zip(positional[len(positional) - len(node.args.defaults) :], node.args.defaults)
+                )
+                defaults = [
+                    positional_defaults[arg]
+                    for arg in positional_defaults
+                    if arg.arg == claim.subject
+                ]
+                defaults.extend(
+                    default
+                    for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults)
+                    if arg.arg == claim.subject and default is not None
+                )
+                if len(defaults) != 1:
+                    continue
+                try:
+                    actual = ast.literal_eval(defaults[0])
+                except (ValueError, TypeError, SyntaxError):
+                    continue
+                if type(actual) in (int, float):
+                    source_defaults.append(actual)
+        if len(source_defaults) != 1:
+            return None
+
+        span = claim.text[claim.span_start : claim.span_end]
+        value_pattern = re.compile(
+            rf"(?<![\w.]){re.escape(expected_raw.strip('`'))}(?![\w.])"
+        )
+        matches = list(value_pattern.finditer(span))
+        if len(matches) != 1:
+            return None
+        match = matches[0]
+        return span[: match.start()] + str(source_defaults[0]) + span[match.end() :]
 
 
 @dataclass(frozen=True, slots=True)
