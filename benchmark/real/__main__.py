@@ -16,6 +16,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import quote
 
 from docdrift_core import analyze
 from docdrift_core.models import Claim, Finding, Verdict
@@ -26,6 +27,7 @@ DEFAULT_CANDIDATES = ROOT / "benchmark/real/candidates.csv"
 DEFAULT_CASES = ROOT / "benchmark/real/cases.json"
 DEFAULT_FP_REVIEW = ROOT / "benchmark/real/fp_review.csv"
 DEFAULT_RESULTS = ROOT / "benchmark/results/real"
+DEFAULT_DD012 = ROOT / "benchmark/results/dd012"
 CANDIDATE_FIELDS = [
     "id", "repo", "sha", "parent_sha", "doc_path", "old_line_no", "old_line",
     "new_line_no", "new_line", "claim_type_guess", "commit_subject", "review_cmd",
@@ -495,6 +497,156 @@ def _even_repo_sample(rows: list[dict[str, object]], limit: int) -> list[dict[st
     return selected
 
 
+def _review_stratified(rows: list[dict[str, str]], limit: int, category: str) -> list[dict[str, str]]:
+    """Select a deterministic sample balanced by category and repository."""
+    groups: dict[str, dict[str, list[dict[str, str]]]] = defaultdict(lambda: defaultdict(list))
+    for row in sorted(rows, key=lambda item: (item["repo"], item.get("id", ""))):
+        groups[row[category]][row["repo"]].append(row)
+    categories = sorted(groups)
+    selected: list[dict[str, str]] = []
+    while categories and len(selected) < max(0, limit):
+        remaining_categories: list[str] = []
+        for category_name in categories:
+            repositories = sorted(groups[category_name])
+            for repository in repositories:
+                if groups[category_name][repository] and len(selected) < limit:
+                    selected.append(groups[category_name][repository].pop(0))
+            if any(groups[category_name].values()):
+                remaining_categories.append(category_name)
+        categories = remaining_categories
+    return selected
+
+
+def _repo_url(name: str) -> str:
+    return _repository_urls().get(name, "").rstrip("/")
+
+
+def _historical_review_item(row: dict[str, str]) -> dict[str, object]:
+    repo = DEFAULT_REPOS / row["repo"]
+    changed = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", row["sha"])
+    code_paths = [path for path in changed.stdout.splitlines()
+                  if path and PurePosixPath(path).suffix.lower() not in {".md", ".markdown", ".rst", ".txt"}]
+    base_url = _repo_url(row["repo"])
+    return {
+        "id": row["id"], "sample": "historical_change", "repo": row["repo"],
+        "repo_url": base_url, "parent_sha": row["parent_sha"], "commit_sha": row["sha"],
+        "doc_path": row["doc_path"], "claim_type_guess": row["claim_type_guess"],
+        "old_line_no": int(row["old_line_no"]), "old_line": row["old_line"],
+        "new_line_no": int(row["new_line_no"]), "new_line": row["new_line"],
+        "commit_subject": row["commit_subject"],
+        "doc_before_url": f"{base_url}/blob/{row['parent_sha']}/{quote(row['doc_path'], safe='/')}#L{row['old_line_no']}",
+        "doc_after_url": f"{base_url}/blob/{row['sha']}/{quote(row['doc_path'], safe='/')}#L{row['new_line_no']}",
+        "changed_code_paths": code_paths,
+        "source_evidence_urls": [f"{base_url}/blob/{row['parent_sha']}/{quote(path, safe='/')}"
+                                 for path in code_paths[:5]],
+        "proposed_label": "needs_independent_review",
+        "label_status": "automatic_candidate_only",
+        "rationale": "A documentation edit is only a candidate; compare the old claim with source at the parent revision. The edit itself is not a ground-truth label.",
+    }
+
+
+def _finding_review_item(row: dict[str, str]) -> dict[str, object]:
+    base_url = _repo_url(row["repo"])
+    head_sha = _git(DEFAULT_REPOS / row["repo"], "rev-parse", "HEAD").stdout.strip()
+    return {
+        "id": row["id"], "sample": "current_false_finding", "repo": row["repo"],
+        "repo_url": base_url, "revision": head_sha, "doc_path": row["doc_path"],
+        "line": int(row["line"]), "claim_type": row["claim_type"],
+        "claim_text": row["claim_text"], "checker_evidence": row["evidence"],
+        "checker_reason": row["verdict_reason"],
+        "doc_url": f"{base_url}/blob/{head_sha}/{quote(row['doc_path'], safe='/')}#L{row['line']}",
+        "proposed_label": "needs_independent_review",
+        "label_status": "automatic_candidate_only",
+        "rationale": "The current FALSE verdict is the prediction under review, not a label. Check the pinned documentation and underlying source independently.",
+    }
+
+
+def review_packet(args: argparse.Namespace) -> int:
+    """Write a reproducible, pinned human-review packet without assigning labels."""
+    candidates = _csv_read(args.candidates)
+    findings = _csv_read(args.fp_review)
+    historical = _review_stratified(candidates, args.historical, "claim_type_guess")
+    current_findings = _review_stratified(findings, args.findings, "claim_type")
+    packet = ([_historical_review_item(row) for row in historical]
+              + [_finding_review_item(row) for row in current_findings])
+    args.out.mkdir(parents=True, exist_ok=True)
+    _write_json(args.out / "review_packet.json", packet)
+    counts: dict[str, int] = defaultdict(int)
+    for item in packet:
+        counts[str(item["sample"])] += 1
+    types: dict[str, int] = defaultdict(int)
+    for item in packet:
+        types[str(item.get("claim_type_guess", item.get("claim_type", "unknown")))] += 1
+    lines = [
+        "# DD-012 real-repository human review packet", "",
+        f"Review items: {len(packet)} ({counts['historical_change']} historical candidates; {counts['current_false_finding']} current FALSE findings).", "",
+        "All entries remain `needs_independent_review`. No entry is a human-reviewed or evidence-verified label. Historical documentation edits and current checker FALSE findings are sampling frames, not ground truth.", "",
+        "## Composition", "",
+        *[f"- {kind}: {count}" for kind, count in sorted(types.items())], "",
+        "## Review procedure", "",
+        "For historical candidates, compare the old documentation line with the source at `parent_sha`; use the new line and commit only as context. Label `drifted` only if source evidence proves the old claim false, `not_drift` when it is supported or the edit is unrelated, and `skip` when uncertain.", "",
+        "For current FALSE findings, compare the pinned documentation line with the cited source evidence. Label `real_drift` only if the claim is actually wrong, `false_positive` if it is correct or the cited evidence is irrelevant, and `unclear` otherwise.", "",
+        "Each item includes immutable GitHub links where available. The CSV source files remain unchanged; proposed labels in this packet must not be copied into the benchmark until a reviewer completes the comparison.", "",
+        "## Why no real accuracy rate is reported", "",
+        "The checked-in label columns are empty and `cases.json` contains no reviewed cases. The current real evaluator can therefore report no TP/FP/FN/TN, precision, recall, F1, coverage, abstention, or correction rate. Do not interpret 0/0 as 0% or as a passing score.", "",
+    ]
+    (args.out / "review_packet.md").write_text("\n".join(lines), encoding="utf-8")
+    repo_names = sorted({item["name"] for item in json.loads((ROOT / "benchmark/real/repos.json").read_text(encoding="utf-8"))
+                         if isinstance(item, dict) and "name" in item})
+    _write_json(args.out / "results.json", {
+        "milestone": "DD-012",
+        "source_revision": _git(ROOT, "rev-parse", "HEAD").stdout.strip(),
+        "repository_count": len(repo_names),
+        "repositories": repo_names,
+        "historical_candidates_reviewed": 0,
+        "false_finding_candidates_reviewed": 0,
+        "human_reviewed_cases": 0,
+        "evidence_verified_machine_reviewed_cases": 0,
+        "automatic_candidates_in_review_packet": len(packet),
+        "labeling_status": {
+            "automatic_candidates": len(packet),
+            "evidence_verified_machine_reviewed": 0,
+            "independently_human_reviewed": 0,
+        },
+        "blueprint_targets": {
+            "high_severity_precision": 0.85,
+            "recall": 0.75,
+            "findings_resolved_without_llm": 0.60,
+            "assessment": "unassessable_without_independently_labeled_cases",
+        },
+        "metrics": {name: None for name in (
+            "tp", "fp", "fn", "tn", "precision", "recall", "f1",
+            "high_severity_precision", "high_severity_recall", "overall_conclusive_coverage",
+            "supported_claim_coverage", "deterministic_resolution_coverage",
+            "abstention_rate", "extraction_failure_rate", "false_positives_per_repository",
+            "false_positive_comments_per_pr", "local_analysis_latency_ms",
+            "verified_correction_rate",
+        )},
+        "per_claim_type_metrics": {
+            kind: {metric: None for metric in ("tp", "fp", "fn", "tn", "precision", "recall", "f1")}
+            for kind in sorted(types)
+        },
+        "status": "unmeasurable_no_independent_labels",
+        "reason": "The checked-in historical candidate and false-finding label columns are empty; cases.json contains zero reviewed cases. Candidate predictions are not ground truth.",
+        "network_probe": "github.com DNS resolution failed during one bounded probe; no additional repositories were fetched.",
+        "review_packet": "review_packet.json",
+    })
+    result_lines = [
+        "# DD-012 real-world accuracy evaluation", "",
+        f"Status: **UNMEASURABLE** — zero independently reviewed benchmark cases across {len(repo_names)} configured local repositories.", "",
+        f"The pinned review packet contains {counts['historical_change']} historical documentation-change candidates and {counts['current_false_finding']} current FALSE-finding candidates. None is labeled as ground truth.", "",
+        "## Real-world metrics", "",
+        "TP, FP, FN, TN, precision, recall, F1, high-severity precision/recall, coverage, abstention, extraction failure, false positives per repository, and verified-correction correctness are **not available**. Their denominators are zero; they are null, not zero-percent scores.", "",
+        "## Limits and next action", "",
+        "Only 12 configured local repositories are available (target: about 20). A bounded GitHub connectivity probe failed at DNS resolution, so no repositories were fetched. The current label columns are blank and the historical case set is empty. Independent human review is required before cases can be built and scored.", "",
+        "The existing synthetic benchmark is a different population and is not substituted for real-world accuracy. Blueprint accuracy targets cannot be assessed from this unlabeled corpus.", "",
+        "See [review_packet.md](review_packet.md) and [review_packet.json](review_packet.json). Once labels are independently completed, use the documented `benchmark.real build` and `benchmark.real evaluate` commands; review current findings with `fp-score`.", "",
+    ]
+    (args.out / "results.md").write_text("\n".join(result_lines), encoding="utf-8")
+    print(f"wrote {len(packet)} unlabelled review items to {args.out}")
+    return 0
+
+
 def fp_score(args: argparse.Namespace) -> int:
     rows = _csv_read(args.review)
     valid = {"real_drift", "false_positive", "unclear"}
@@ -565,6 +717,13 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("--review", type=Path, default=DEFAULT_FP_REVIEW)
     command.add_argument("--out", type=Path, default=DEFAULT_RESULTS)
     command.set_defaults(run=fp_score)
+    command = commands.add_parser("review-packet")
+    command.add_argument("--candidates", type=Path, default=DEFAULT_CANDIDATES)
+    command.add_argument("--fp-review", type=Path, default=DEFAULT_FP_REVIEW)
+    command.add_argument("--historical", type=int, default=60)
+    command.add_argument("--findings", type=int, default=40)
+    command.add_argument("--out", type=Path, default=DEFAULT_DD012)
+    command.set_defaults(run=review_packet)
     return parser
 
 

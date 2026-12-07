@@ -191,6 +191,74 @@ class RealBenchmarkTests(unittest.TestCase):
                 real.fp_score(argparse.Namespace(review=review, out=out))
             self.assertIn("0 reviewed findings", captured.getvalue())
 
+    def test_review_packet_selection_is_balanced_and_deterministic(self) -> None:
+        rows = [
+            {"id": f"{kind}-{repo}-{index}", "repo": repo, "claim_type_guess": kind}
+            for kind in ("default_value", "file_path")
+            for repo in ("one", "two")
+            for index in range(2)
+        ]
+        selected = real._review_stratified(rows, 4, "claim_type_guess")
+        self.assertEqual(selected, real._review_stratified(rows, 4, "claim_type_guess"))
+        self.assertEqual({row["claim_type_guess"] for row in selected}, {"default_value", "file_path"})
+        self.assertEqual({row["repo"] for row in selected}, {"one", "two"})
+
+    def test_review_packet_keeps_candidates_unlabelled_and_metrics_null(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = _init_repo(root / "repos" / "sample")
+            (repo / "README.md").write_text("The default timeout is 30.\n", encoding="utf-8")
+            (repo / "src.py").write_text("def fetch(timeout=10):\n    return timeout\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-qm", "base")
+            parent = _git(repo, "rev-parse", "HEAD")
+            (repo / "README.md").write_text("The default timeout is 10.\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-qm", "correct timeout docs")
+            fixed = _git(repo, "rev-parse", "HEAD")
+            (root / "benchmark" / "real").mkdir(parents=True)
+            (root / "benchmark" / "real" / "repos.json").write_text(
+                json.dumps([{"name": "sample", "url": "https://github.com/example/sample"}]),
+                encoding="utf-8",
+            )
+            _git(root, "init", "-q")
+            _git(root, "config", "user.email", "benchmark@example.test")
+            _git(root, "config", "user.name", "Benchmark Test")
+            _git(root, "add", "benchmark/real/repos.json")
+            _git(root, "commit", "-qm", "fixture baseline")
+            candidates = root / "candidates.csv"
+            findings = root / "findings.csv"
+            real._csv_write(candidates, real.CANDIDATE_FIELDS, [{
+                "id": "candidate-1", "repo": "sample", "sha": fixed, "parent_sha": parent,
+                "doc_path": "README.md", "old_line_no": "1", "old_line": "The default timeout is 30.",
+                "new_line_no": "1", "new_line": "The default timeout is 10.",
+                "claim_type_guess": "default_value", "commit_subject": "correct timeout docs",
+                "human_label": "",
+            }])
+            real._csv_write(findings, real.FP_FIELDS, [{
+                "id": "finding-1", "repo": "sample", "doc_path": "README.md", "line": "1",
+                "claim_type": "default_value", "claim_text": "The default timeout is 10.",
+                "evidence": "src.py:1 timeout=10", "verdict_reason": "example",
+                "human_label": "",
+            }])
+            output = root / "output"
+            with patch.object(real, "ROOT", root), patch.object(real, "DEFAULT_REPOS", root / "repos"):
+                status = real.review_packet(argparse.Namespace(
+                    candidates=candidates, fp_review=findings, historical=1, findings=1, out=output,
+                ))
+            self.assertEqual(status, 0)
+            packet = json.loads((output / "review_packet.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(packet), 2)
+            self.assertTrue(all(item["proposed_label"] == "needs_independent_review" for item in packet))
+            self.assertTrue(all(item["label_status"] == "automatic_candidate_only" for item in packet))
+            self.assertIn(parent, packet[0]["doc_before_url"])
+            self.assertEqual(packet[1]["revision"], _git(repo, "rev-parse", "HEAD"))
+            self.assertIn(packet[1]["revision"], packet[1]["doc_url"])
+            report = json.loads((output / "results.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["human_reviewed_cases"], 0)
+            self.assertIsNone(report["metrics"]["precision"])
+            self.assertEqual(report["status"], "unmeasurable_no_independent_labels")
+
 
 if __name__ == "__main__":
     unittest.main()

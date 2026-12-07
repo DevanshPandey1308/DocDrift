@@ -193,3 +193,34 @@ applies only to reviewed mined lines, precision is measured only over sampled
 `FALSE` findings, labels can be noisy, and small sample sizes are descriptive
 counts rather than reliable rates. These figures are not an acceptance claim
 for arbitrary repositories.
+
+### DD-012 real-world evaluation status
+
+The real-repository corpus currently has 12 configured local clones, 150 mined
+historical candidates and 123 sampled current `FALSE` findings. The historical
+candidate labels and false-finding labels are blank, and `cases.json` has zero
+reviewed cases. A bounded GitHub connectivity probe failed at DNS resolution;
+the corpus was not expanded. Consequently, no real-world TP/FP/FN/TN, precision,
+recall, F1, coverage, abstention, extraction-failure, per-repository false
+positive, or correction-correctness metric is available. Empty denominators are
+reported as null, never as zero or as a passing score.
+
+Generate a deterministic, stratified packet of 60 historical candidates and 40
+current false findings for independent human review:
+
+```powershell
+$env:PYTHONPATH = ".;apps/api/src;packages/core/src;packages/cli/src;apps/mcp/src"
+python -m benchmark.real review-packet
+```
+
+The packet is written to `benchmark/results/dd012/review_packet.json` and
+`review_packet.md`, with immutable revision links and explicit review status.
+Each entry remains `needs_independent_review`; candidate generation, a DocDrift
+prediction, or an LLM judgment is not a human or evidence-verified label. The
+accompanying `results.json`/`results.md` record null accuracy metrics and the
+reason. Review labels in the source CSVs, then use `build` and `evaluate` for
+historical recall, and `fp-score` for an independently reviewed precision
+sample. These are separate selected samples and must not be combined into a
+single accuracy rate without a paired, explicitly labeled case set. The
+approximately 200-case blueprint gold set and its accuracy targets remain
+unverified until adequate independent labels exist.

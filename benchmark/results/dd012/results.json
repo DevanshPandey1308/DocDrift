@@ -1,0 +1,115 @@
+{
+  "automatic_candidates_in_review_packet": 100,
+  "blueprint_targets": {
+    "assessment": "unassessable_without_independently_labeled_cases",
+    "findings_resolved_without_llm": 0.6,
+    "high_severity_precision": 0.85,
+    "recall": 0.75
+  },
+  "evidence_verified_machine_reviewed_cases": 0,
+  "false_finding_candidates_reviewed": 0,
+  "historical_candidates_reviewed": 0,
+  "human_reviewed_cases": 0,
+  "labeling_status": {
+    "automatic_candidates": 100,
+    "evidence_verified_machine_reviewed": 0,
+    "independently_human_reviewed": 0
+  },
+  "metrics": {
+    "abstention_rate": null,
+    "deterministic_resolution_coverage": null,
+    "extraction_failure_rate": null,
+    "f1": null,
+    "false_positive_comments_per_pr": null,
+    "false_positives_per_repository": null,
+    "fn": null,
+    "fp": null,
+    "high_severity_precision": null,
+    "high_severity_recall": null,
+    "local_analysis_latency_ms": null,
+    "overall_conclusive_coverage": null,
+    "precision": null,
+    "recall": null,
+    "supported_claim_coverage": null,
+    "tn": null,
+    "tp": null,
+    "verified_correction_rate": null
+  },
+  "milestone": "DD-012",
+  "network_probe": "github.com DNS resolution failed during one bounded probe; no additional repositories were fetched.",
+  "per_claim_type_metrics": {
+    "cli_flag": {
+      "f1": null,
+      "fn": null,
+      "fp": null,
+      "precision": null,
+      "recall": null,
+      "tn": null,
+      "tp": null
+    },
+    "default_value": {
+      "f1": null,
+      "fn": null,
+      "fp": null,
+      "precision": null,
+      "recall": null,
+      "tn": null,
+      "tp": null
+    },
+    "environment_variable": {
+      "f1": null,
+      "fn": null,
+      "fp": null,
+      "precision": null,
+      "recall": null,
+      "tn": null,
+      "tp": null
+    },
+    "file_path": {
+      "f1": null,
+      "fn": null,
+      "fp": null,
+      "precision": null,
+      "recall": null,
+      "tn": null,
+      "tp": null
+    },
+    "other": {
+      "f1": null,
+      "fn": null,
+      "fp": null,
+      "precision": null,
+      "recall": null,
+      "tn": null,
+      "tp": null
+    },
+    "python_version": {
+      "f1": null,
+      "fn": null,
+      "fp": null,
+      "precision": null,
+      "recall": null,
+      "tn": null,
+      "tp": null
+    }
+  },
+  "reason": "The checked-in historical candidate and false-finding label columns are empty; cases.json contains zero reviewed cases. Candidate predictions are not ground truth.",
+  "repositories": [
+    "black",
+    "click",
+    "flask",
+    "gunicorn",
+    "httpx",
+    "mkdocs",
+    "requests",
+    "rich",
+    "starlette",
+    "tqdm",
+    "typer",
+    "uvicorn"
+  ],
+  "repository_count": 12,
+  "review_packet": "review_packet.json",
+  "source_revision": "e8bade017b15168726accdc4a6edf674950958bc",
+  "status": "unmeasurable_no_independent_labels"
+}

@@ -247,6 +247,15 @@ positive rates. Metric definitions, generator version, limitations, and the
 seed-specific Markdown/JSON/CSV artifacts are documented in
 [benchmark/README.md](benchmark/README.md).
 
+DD-012 has prepared a pinned, 100-item review packet from the 12 available
+local open-source clones. Its historical candidates and current false findings
+are still unlabeled, so real-world precision/recall and the blueprint's
+approximately 200-claim gold-set targets remain unmeasured. The packet and
+machine-readable status are at [benchmark/results/dd012](benchmark/results/dd012/);
+see [the real-benchmark review instructions](benchmark/real/REVIEW.md) before
+assigning labels. One GitHub connectivity probe failed at DNS resolution, so
+the configured corpus was not expanded.
+
 ## Tests and quality checks
 
 Run the full test suite after installing `.[api,dev]` with:
