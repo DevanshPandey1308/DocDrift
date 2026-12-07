@@ -25,6 +25,8 @@ benchmark/results/*
 !benchmark/results/real_dev_triage.md
 !benchmark/results/before_v3/
 !benchmark/results/before_v3/**
+!benchmark/results/dd011/
+!benchmark/results/dd011/**
 
 benchmark/real/repos/
 benchmark/real/snapshots/

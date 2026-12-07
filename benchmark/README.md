@@ -1,9 +1,11 @@
 # Deterministic-engine benchmark
 
 This package generates small, reproducible repositories, runs the shipped
-DocDrift CLI in JSON mode, and reports precision, recall, F1, extraction, and
-abstention metrics. The harness itself uses the Python standard library and
-the core dependencies already required by DocDrift.
+DocDrift CLI in JSON mode, and reports precision, recall, F1, extraction,
+abstention, supported-claim coverage, and high-severity metrics. The harness
+uses the Python standard library and the core dependencies already required by
+DocDrift. Synthetic results are not human-labeled real-repository results and
+must not be presented as production accuracy.
 
 ## Run it
 
@@ -13,7 +15,7 @@ monorepo source paths available:
 ```powershell
 $env:PYTHONPATH = ".;apps/api/src;packages/core/src;packages/cli/src;apps/mcp/src"
 python -m benchmark.harness generate --seed 1337 --repos 60
-python -m benchmark.harness run --seed 1337 --repos 60 --write-baseline
+python -m benchmark.harness run --seed 1337 --repos 60
 python -m benchmark.harness check --baseline benchmark/baseline.json --tolerance 0.02
 ```
 
@@ -27,6 +29,15 @@ overall precision/recall and per-claim-type recall in `benchmark/baseline.json`
 without timestamps or latency. `check` compares those values to the most
 recent results and exits 1 when any current metric is below its baseline by
 more than the tolerance.
+
+For a comparable multi-seed evaluation, generate a fresh dataset per seed and
+write each run to a distinct output directory. Do not update the baseline just
+because a new evaluation was run. The benchmark results committed under
+`benchmark/results/dd011/` record the exact seeds, generator version, dataset,
+harness and deterministic engine SHA-256 fingerprints, source revision, Python version,
+and scoring definitions in `results.json`; the sibling Markdown and CSV files
+are generated from that same result. `benchmark/results/latest.md` is only a
+convenience view and is overwritten by each run.
 
 Options `--dataset-root` and `--out` are available on `generate` and `run` to
 use temporary datasets or output directories. `check` also accepts `--out`.
@@ -96,15 +107,28 @@ addition, file deletion, and Python-version changes.
 
 ## Metrics
 
-A statement is flagged only when any finding on its line is `false`. A
-drifted false line is a true positive; a correct or decoy false line is a false
-positive. A drifted line without a false verdict is a false negative, classified
-as `not_extracted`, `unverifiable`, or `judged_true`. Precision and recall are
-null when their denominators are zero; F1 is null when it cannot be defined.
-Extraction rate counts any finding on the statement line. Abstention rate is
-reported over correct statements. Results include overall, per-claim-type,
-per-category, per-operator, claim-type-by-category, and claim-type-by-label
-metrics, plus per-case p50/p95 analysis latency.
+A statement is predicted drifted only when any finding on its line is `false`.
+The positive ground-truth label is `drifted`; negative labels are `correct` and
+`decoy`. TP = drifted + false verdict; FP = negative + false verdict; FN = any
+drifted statement without a false verdict (including true, `unverifiable`, and
+not extracted); TN = negative + true verdict. Abstentions are never counted as
+TP. Negative abstentions are also reported separately rather than being
+described as confirmed TN. Precision is TP/(TP+FP); recall is TP/(TP+FN); F1 is
+their harmonic mean. A zero denominator yields null. Extraction counts any
+finding on the statement line; non-extraction and `unverifiable` are reported
+separately, including the overall and drifted/negative abstention rates.
+
+Deterministic coverage is the share of canonical and `natural_supported`
+correct/drifted statements with a conclusive true/false verdict; unsupported
+phrasing stays visible in the per-category metrics. The high-severity proxy
+uses the worker's `breaking` claim-type mapping: function signatures, CLI
+flags, environment variables, routes, paths, and Python versions. A generated
+repository case is one simulated PR; FP-per-case and FP-per-simulated-PR both
+use that denominator and are not live comment counts. Runtime and p50/p95
+measure only deterministic CLI analysis per generated case, excluding data
+generation, webhook delivery, queueing, GitHub publication, and dashboard work.
+Results include overall, per-claim-type, per-category, per-operator,
+claim-type-by-category, and claim-type-by-label metrics.
 
 N1, `flag-all-mentions`, flags a statement when its subject appears among
 symbols or repository paths in the code of a mutated case. It deliberately
@@ -115,10 +139,12 @@ are listed in `failures.csv`.
 
 This dataset is synthetic and template-generated, so its metrics indicate
 harness behavior and are not evidence of real-world accuracy. Recall by
-category shows where the extractor does not look. A real-repository dataset is
-still pending. Targets from the project blueprint are goals, **not benchmark
-results**. `benchmark/results/before.json` contains aggregate metrics for the
-v2 generator with the pre-policy engine on seeds 1337, 2024, and 777.
+category shows where the extractor does not look. A real-repository dataset and
+the blueprint's approximately 200-claim manually labeled gold set are still
+pending. The blueprint goals are at least 85% high-severity precision and 75%
+recall, plus at least 60% of findings resolved without an LLM. Synthetic
+metrics may be compared descriptively to the numeric goals, but do not satisfy
+the human-labeled/gold-set acceptance criterion. `benchmark/results/before.json` contains aggregate metrics for the v2 generator with the pre-policy engine on seeds 1337, 2024, and 777.
 `benchmark/results/triage.md` records seed-1337 failure classifications. The
 independent label audit checks generated statements against code using
 standard-library AST/regex/TOML handling; it does not establish coverage for

@@ -8,7 +8,9 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from benchmark import harness
 from benchmark.harness import (
     OPERATORS,
     _independent_agreement,
@@ -17,6 +19,7 @@ from benchmark.harness import (
     main,
     metrics,
     n1_verdict,
+    run_benchmark,
     validate_manifest,
 )
 
@@ -110,6 +113,12 @@ class BenchmarkHarnessTests(unittest.TestCase):
         ]
         score = metrics(rows)
         self.assertEqual((score["TP"], score["FP"], score["FN"]), (1, 2, 2))
+        self.assertEqual(score["TN"], 1)
+        self.assertEqual(score["negative_abstentions"], 1)
+        self.assertEqual(score["not_extracted"], 1)
+        self.assertEqual(score["abstained"], 2)
+        self.assertAlmostEqual(score["abstain_rate_all"], 2 / 7, places=6)
+        self.assertAlmostEqual(score["abstain_rate_on_drifted"], 1 / 3, places=6)
         self.assertAlmostEqual(score["precision"], 1 / 3, places=6)
         self.assertAlmostEqual(score["recall"], 1 / 3, places=6)
         self.assertAlmostEqual(score["F1"], 1 / 3, places=6)
@@ -119,6 +128,42 @@ class BenchmarkHarnessTests(unittest.TestCase):
         self.assertIsNone(empty["precision"])
         self.assertIsNone(empty["recall"])
         self.assertIsNone(empty["F1"])
+
+    def test_abstentions_never_count_as_successful_detections(self) -> None:
+        score = metrics([
+            {"label": "drifted", "verdict": "unverifiable", "extracted": True},
+            {"label": "drifted", "verdict": "none", "extracted": False},
+        ])
+        self.assertEqual((score["TP"], score["FN"], score["TN"]), (0, 2, 0))
+        self.assertEqual(score["precision"], None)
+        self.assertEqual(score["recall"], 0.0)
+
+    def test_run_result_has_reproducibility_provenance_and_report_agreement(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dataset = root / "dataset"
+            out = root / "out"
+            generate_dataset(dataset, seed=1337, repos=1)
+            write_text = harness._write_text
+
+            def write_without_updating_latest(path: Path, text: str) -> None:
+                if path != harness.ROOT / "benchmark/results/latest.md":
+                    write_text(path, text)
+
+            with patch("benchmark.harness._write_text", side_effect=write_without_updating_latest):
+                result = run_benchmark(dataset, out, seed=1337, progress=False)
+            self.assertEqual(result["schema_version"], 2)
+            self.assertEqual(result["provenance"]["generator_version"], 3)
+            self.assertEqual(len(result["provenance"]["dataset_sha256"]), 64)
+            self.assertEqual(len(result["provenance"]["harness_sha256"]), 64)
+            self.assertEqual(len(result["provenance"]["engine_sha256"]), 64)
+            self.assertIn("TP / (TP + FP)", result["scoring"]["precision"])
+            json_result = json.loads((out / "results.json").read_text(encoding="utf-8"))
+            markdown = (out / "results.md").read_text(encoding="utf-8")
+            self.assertEqual(json_result["engine"]["overall"]["TP"], result["engine"]["overall"]["TP"])
+            self.assertIn(f"`{result['provenance']['dataset_sha256']}`", markdown)
+            self.assertIn(f"`{result['provenance']['harness_sha256']}`", markdown)
+            self.assertIn(f"{result['engine']['overall']['abstained']}/{result['statement_count']}", markdown)
 
     def test_n1_flags_mentions_only_in_mutated_cases(self) -> None:
         statement = {"subject": "timeout"}

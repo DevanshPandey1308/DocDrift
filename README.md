@@ -205,6 +205,48 @@ python .\scripts\smoke_webhook.py --api-url http://127.0.0.1:8000 --repo owner/n
 
 The script prints the HTTP status, response body, and elapsed time; it never prints the webhook secret. The workflow at [.github/workflows/ci.yml](.github/workflows/ci.yml) runs Python checks, the synthetic benchmark, a repository dogfood scan, and dashboard validation.
 
+## Synthetic benchmark (DD-011)
+
+The deterministic CLI benchmark uses 60 generated repositories (one simulated
+PR per repository) per seed. These are reproducible synthetic results, not
+human-labeled real-repository accuracy.
+
+| Seed | TP | FP | FN | TN | Precision | Recall | F1 | High-severity precision / recall |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1337 | 106 | 0 | 25 | 547 | 1.000 | 0.809 | 0.895 | 1.000 / 0.897 |
+| 2024 | 126 | 0 | 24 | 532 | 1.000 | 0.840 | 0.913 | 1.000 / 0.973 |
+| 8675309 | 130 | 0 | 25 | 525 | 1.000 | 0.839 | 0.912 | 1.000 / 0.938 |
+
+The overall synthetic precision/recall numbers exceed the blueprint's numeric
+targets. Per-type default-value recall is lower (0.714–0.733) because the
+benchmark includes intentionally unsupported prose and paraphrases; path
+recall also varies because unanchored directory deletion is conservatively
+unverifiable. Primary and cross-seed reports include per-claim-type results,
+abstention counts, provenance hashes and measured local CLI runtime under
+[benchmark/results/dd011](benchmark/results/dd011/), with the discrepancy and
+limitations reconciled in its [evaluation note](benchmark/results/dd011/README.md).
+
+Reproduce from the repository root (PowerShell):
+
+```powershell
+$env:PYTHONPATH = ".;apps/api/src;packages/core/src;packages/cli/src;apps/mcp/src"
+$seed = 1337
+$dataset = "benchmark/datasets/synthetic"
+$out = "benchmark/results/latest"
+python -m benchmark.harness generate --seed $seed --repos 60 --dataset-root $dataset
+python -m benchmark.harness run --seed $seed --repos 60 --dataset-root $dataset --out $out
+python -m benchmark.harness check --baseline benchmark/baseline.json --tolerance 0.02 --out $out
+```
+
+The overall synthetic scores meet the blueprint's numeric precision/recall
+goals on these generated cases only. They do not satisfy its
+separate evidence requirement: an approximately 200-claim hand-labeled gold
+set and a mined real-repository evaluation are still outstanding. Do not use
+these numbers as production accuracy, live PR latency, or real-world false
+positive rates. Metric definitions, generator version, limitations, and the
+seed-specific Markdown/JSON/CSV artifacts are documented in
+[benchmark/README.md](benchmark/README.md).
+
 ## Tests and quality checks
 
 Run the full test suite after installing `.[api,dev]` with:
@@ -220,9 +262,9 @@ Optional development tools are pytest, Ruff, and mypy. Their configuration is in
 
 The dependency direction is CLI adapter → core. The core has no CLI, web, GitHub, or infrastructure dependencies. Source indexing uses `ast.parse` and safe literal parsing only. Paths are resolved within the repository root. No source code or documentation examples are executed.
 
-Current limitations include a limited Markdown grammar, top-level/module-name ambiguity for same-named functions, literal-only static resolution, `argparse`-focused CLI recognition, and no general Python version range parser. Impact selection currently uses exact static names and narrows only addition-only Python diffs; other changes use a full scan. The `.docdrift.yml` support is intentionally limited to document path exclusions and exact claim-ID ignores. Click and Typer declarations, overloaded/dynamic semantics, and arbitrary prose are not supported. LLM verification remains subject to bounded indexed evidence and strict citation/sufficiency checks. Fix suggestions are only possible when every claim in the edited region verifies true and the existing in-diff publisher guards pass. No benchmark performance claim has been made.
+Current limitations include a limited Markdown grammar, top-level/module-name ambiguity for same-named functions, literal-only static resolution, `argparse`-focused CLI recognition, and no general Python version range parser. Impact selection currently uses exact static names and narrows only addition-only Python diffs; other changes use a full scan. The `.docdrift.yml` support is intentionally limited to document path exclusions and exact claim-ID ignores. Click and Typer declarations, overloaded/dynamic semantics, and arbitrary prose are not supported. LLM verification remains subject to bounded indexed evidence and strict citation/sufficiency checks. Fix suggestions are only possible when every claim in the edited region verifies true and the existing in-diff publisher guards pass. Synthetic benchmark results are now available; real-repository precision and recall remain unmeasured.
 
-Future milestones may add broader checker coverage, changed-symbol selection using Git diffs, a reproducible benchmark, and hosted adapters. They are not implemented in this phase.
+Future milestones may add broader checker coverage, changed-symbol selection using Git diffs, the hand-labeled and mined real-repository benchmark sets, and hosted adapters. They are not implemented in this phase.
 
 ### Feedback capture status
 

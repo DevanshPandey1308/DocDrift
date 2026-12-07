@@ -6,12 +6,15 @@ import argparse
 import ast
 import contextlib
 import csv
+import hashlib
 import io
 import json
 import math
+import platform
 import random
 import re
 import shutil
+import subprocess
 import sys
 import time
 import tomllib
@@ -33,6 +36,10 @@ CLAIM_TYPES = (
     "default_value", "function_signature", "cli_flag", "environment_variable",
     "file_path", "python_version", "route",
 )
+HIGH_SEVERITY_TYPES = frozenset({
+    "function_signature", "cli_flag", "environment_variable", "route", "file_path", "python_version",
+})
+SUPPORTED_CATEGORIES = frozenset({"canonical", "natural_supported"})
 OPERATORS = (
     "change_default", "rename_param", "add_param", "rename_flag",
     "rename_env_read", "delete_file", "change_requires_python", "rename_route",
@@ -574,6 +581,13 @@ def metrics(rows: list[dict[str, Any]], verdict_key: str = "verdict") -> dict[st
     correct = [row for row in rows if row["label"] == "correct"]
     extracted = sum(bool(row.get("extracted", row[verdict_key] != "none")) for row in rows)
     abstained_correct = sum(row[verdict_key] == "unverifiable" for row in correct)
+    negative = [row for row in rows if row["label"] in {"correct", "decoy"}]
+    true_negative = sum(row["label"] in {"correct", "decoy"} and row[verdict_key] == "true" for row in rows)
+    abstained = sum(row[verdict_key] == "unverifiable" for row in rows)
+    not_extracted = sum(row[verdict_key] == "none" for row in rows)
+    drifted_abstained = sum(row["label"] == "drifted" and row[verdict_key] == "unverifiable" for row in rows)
+    negative_abstained = sum(row["label"] in {"correct", "decoy"} and row[verdict_key] == "unverifiable"
+                             for row in rows)
     precision = _rate(true_positive, len(flagged_rows))
     recall = _rate(true_positive, drifted)
     f1 = None if precision is None or recall is None or precision + recall == 0 else round(
@@ -586,6 +600,13 @@ def metrics(rows: list[dict[str, Any]], verdict_key: str = "verdict") -> dict[st
         "TP": true_positive,
         "FP": false_positive,
         "FN": false_negative,
+        "TN": true_negative,
+        "negative_abstentions": negative_abstained,
+        "not_extracted": not_extracted,
+        "abstained": abstained,
+        "abstain_rate_all": _rate(abstained, len(rows)),
+        "abstain_rate_on_drifted": _rate(drifted_abstained, drifted),
+        "abstain_rate_on_negative": _rate(negative_abstained, len(negative)),
         "precision": precision,
         "recall": recall,
         "F1": f1,
@@ -658,8 +679,32 @@ def _failure_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return failures
 
 
+def _sha256_paths(paths: Iterable[Path], *, base: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        digest.update(path.relative_to(base).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _dataset_sha256(dataset_root: Path) -> str:
+    return _sha256_paths((path for path in dataset_root.rglob("*") if path.is_file()), base=dataset_root)
+
+
+def _source_revision() -> str | None:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def run_benchmark(dataset_root: Path, out: Path, *, seed: int | None = None,
                   progress: bool = True) -> dict[str, Any]:
+    dataset_root = dataset_root.resolve()
     cases = sorted(path for path in dataset_root.iterdir() if path.is_dir() and (path / "manifest.json").is_file())
     all_rows: list[dict[str, Any]] = []
     latency_by_case: list[dict[str, Any]] = []
@@ -679,6 +724,9 @@ def run_benchmark(dataset_root: Path, out: Path, *, seed: int | None = None,
         "per_category": _group_metrics(all_rows, "category"),
         "per_operator": _operator_metrics(all_rows),
     }
+    high_severity_rows = [row for row in all_rows if row["claim_type"] in HIGH_SEVERITY_TYPES]
+    supported_rows = [row for row in all_rows if row["category"] in SUPPORTED_CATEGORIES
+                      and row["label"] in {"correct", "drifted"}]
     n1 = {
         "overall": metrics(all_rows, "n1_verdict"),
         "per_claim_type": _group_metrics(all_rows, "claim_type", "n1_verdict"),
@@ -686,11 +734,51 @@ def run_benchmark(dataset_root: Path, out: Path, *, seed: int | None = None,
         "per_operator": _operator_metrics(all_rows, "n1_verdict"),
     }
     result = {
-        "schema_version": 1,
+        "schema_version": 2,
         "seed": seed,
         "case_count": len(cases),
         "statement_count": len(all_rows),
+        "provenance": {
+            "generator_version": GENERATOR_VERSION,
+            "dataset_sha256": _dataset_sha256(dataset_root),
+            "source_revision": _source_revision(),
+            "harness_sha256": _sha256_paths([ROOT / "benchmark/harness.py"], base=ROOT),
+            "engine_sha256": _sha256_paths(
+                [*ROOT.glob("packages/core/src/docdrift_core/**/*.py"),
+                 *ROOT.glob("packages/cli/src/docdrift_cli/**/*.py")], base=ROOT,
+            ),
+            "python_version": platform.python_version(),
+        },
+        "scoring": {
+            "positive_label": "drifted",
+            "negative_labels": ["correct", "decoy"],
+            "predicted_positive": "verdict == false",
+            "TP": "drifted statements with false verdict",
+            "FP": "correct or decoy statements with false verdict",
+            "FN": "drifted statements without false verdict, including abstentions and non-extraction",
+            "TN": "correct or decoy statements with true verdict; abstentions are reported separately",
+            "precision": "TP / (TP + FP); null when no positive predictions",
+            "recall": "TP / (TP + FN); null when no drifted statements",
+            "F1": "harmonic mean of precision and recall; null when undefined",
+            "supported_categories": sorted(SUPPORTED_CATEGORIES),
+            "high_severity_claim_types": sorted(HIGH_SEVERITY_TYPES),
+            "simulated_unit": "one generated repository case is one simulated PR",
+        },
         "engine": engine,
+        "high_severity": metrics(high_severity_rows),
+        "deterministic_coverage_supported": {
+            "conclusive": sum(row["verdict"] in {"true", "false"} for row in supported_rows),
+            "total": len(supported_rows),
+            "rate": _rate(sum(row["verdict"] in {"true", "false"} for row in supported_rows),
+                          len(supported_rows)),
+        },
+        "false_positives_per_case": _rate(engine["overall"]["FP"], len(cases)),
+        "simulated_pull_requests": len(cases),
+        "runtime_ms": {
+            "total": round(sum(elapsed), 3),
+            "mean_per_case": round(sum(elapsed) / len(elapsed), 3) if elapsed else None,
+            "measurement": "CLI analysis per generated repository only; excludes dataset generation and delivery",
+        },
         "N1_flag_all_mentions": n1,
         "latency_ms": {
             "p50": _percentile(elapsed, 0.50),
@@ -707,6 +795,9 @@ def run_benchmark(dataset_root: Path, out: Path, *, seed: int | None = None,
             "Per-category recall shows where the extractor does not look; a real-repository dataset is still pending.",
             "Blueprint targets are goals and are not benchmark results.",
             "N1 is deliberately generous: it flags mentions in mutated cases and never flags unmutated controls.",
+            "High-severity metrics follow the worker's breaking-severity claim-type mapping; this is a synthetic proxy.",
+            "Deterministic coverage is conclusive true/false output over canonical and natural_supported correct/drifted statements only.",
+            "False positives per case and per simulated PR use one synthetic repository case as one simulated PR.",
         ],
     }
     out.mkdir(parents=True, exist_ok=True)
@@ -751,6 +842,10 @@ def render_markdown(result: dict[str, Any]) -> str:
         f"Seed: `{result['seed']}`<br>",
         f"Repos: `{result['case_count']}`; statements: `{result['statement_count']}`<br>",
         f"Case latency p50/p95: `{result['latency_ms']['p50']}` / `{result['latency_ms']['p95']}` ms",
+        f"Measured CLI runtime: `{result['runtime_ms']['total']}` ms total; `{result['runtime_ms']['mean_per_case']}` ms per case<br>",
+        f"Dataset SHA-256: `{result['provenance']['dataset_sha256']}`<br>",
+        f"Engine SHA-256: `{result['provenance']['engine_sha256']}`; source revision: `{result['provenance']['source_revision']}`",
+        f"Harness SHA-256: `{result['provenance']['harness_sha256']}`",
         "",
         "## Overall",
         "",
@@ -763,6 +858,23 @@ def render_markdown(result: dict[str, Any]) -> str:
     lines.extend(_table("Per claim type", engine["per_claim_type"]))
     lines.extend(_table("Per phrasing category", engine["per_category"]))
     lines.extend(_table("Per mutation operator", engine["per_operator"]))
+    high = result["high_severity"]
+    coverage = result["deterministic_coverage_supported"]
+    lines.extend([
+        "## Coverage and conservative outcomes", "",
+        (f"- High-severity claim types: `{', '.join(result['scoring']['high_severity_claim_types'])}`; "
+         f"TP `{high['TP']}`, FP `{high['FP']}`, FN `{high['FN']}`, precision `{high['precision']}`, "
+         f"recall `{high['recall']}`."),
+        (f"- Deterministic coverage on supported categories: `{coverage['conclusive']}/{coverage['total']}` "
+         f"(`{coverage['rate']}`)."),
+        (f"- Abstained statements: `{overall['abstained']}/{overall['statements']}` "
+         f"(`{overall['abstain_rate_all']}`); not extracted: "
+         f"`{overall['not_extracted']}/{overall['statements']}`."),
+        (f"- False positives per synthetic repository/simulated PR: "
+         f"`{overall['FP']}/{result['case_count']}` (`{result['false_positives_per_case']}`)."),
+        "- A simulated repository case is treated as one simulated PR; these are not live PR latency or real-world rates.",
+        "",
+    ])
     lines.extend(["## Failure causes", "", "### False positives", ""])
     lines.extend(f"- {item['cause']}: {item['count']}" for item in result["failure_causes"]["FP"])
     lines.extend(["", "### False negatives", ""])
