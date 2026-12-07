@@ -572,6 +572,12 @@ def _rate(numerator: int, denominator: int) -> float | None:
     return round(numerator / denominator, 6) if denominator else None
 
 
+def _deterministic_coverage(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Share of a stated population with a conclusive true or false verdict."""
+    conclusive = sum(row["verdict"] in {"true", "false"} for row in rows)
+    return {"conclusive": conclusive, "total": len(rows), "rate": _rate(conclusive, len(rows))}
+
+
 def metrics(rows: list[dict[str, Any]], verdict_key: str = "verdict") -> dict[str, Any]:
     flagged_rows = [row for row in rows if row[verdict_key] == "false"]
     true_positive = sum(row["label"] == "drifted" for row in flagged_rows)
@@ -734,7 +740,7 @@ def run_benchmark(dataset_root: Path, out: Path, *, seed: int | None = None,
         "per_operator": _operator_metrics(all_rows, "n1_verdict"),
     }
     result = {
-        "schema_version": 2,
+        "schema_version": 3,
         "seed": seed,
         "case_count": len(cases),
         "statement_count": len(all_rows),
@@ -763,15 +769,17 @@ def run_benchmark(dataset_root: Path, out: Path, *, seed: int | None = None,
             "supported_categories": sorted(SUPPORTED_CATEGORIES),
             "high_severity_claim_types": sorted(HIGH_SEVERITY_TYPES),
             "simulated_unit": "one generated repository case is one simulated PR",
+            "deterministic_coverage_overall": (
+                "conclusive true/false verdicts divided by all labeled statements"
+            ),
+            "deterministic_coverage_supported": (
+                "conclusive true/false verdicts divided by correct/drifted statements in supported phrasing categories"
+            ),
         },
         "engine": engine,
         "high_severity": metrics(high_severity_rows),
-        "deterministic_coverage_supported": {
-            "conclusive": sum(row["verdict"] in {"true", "false"} for row in supported_rows),
-            "total": len(supported_rows),
-            "rate": _rate(sum(row["verdict"] in {"true", "false"} for row in supported_rows),
-                          len(supported_rows)),
-        },
+        "deterministic_coverage_overall": _deterministic_coverage(all_rows),
+        "deterministic_coverage_supported": _deterministic_coverage(supported_rows),
         "false_positives_per_case": _rate(engine["overall"]["FP"], len(cases)),
         "simulated_pull_requests": len(cases),
         "runtime_ms": {
@@ -796,7 +804,7 @@ def run_benchmark(dataset_root: Path, out: Path, *, seed: int | None = None,
             "Blueprint targets are goals and are not benchmark results.",
             "N1 is deliberately generous: it flags mentions in mutated cases and never flags unmutated controls.",
             "High-severity metrics follow the worker's breaking-severity claim-type mapping; this is a synthetic proxy.",
-            "Deterministic coverage is conclusive true/false output over canonical and natural_supported correct/drifted statements only.",
+            "Overall deterministic coverage uses all labeled statements; supported-phrasing coverage uses only correct/drifted canonical and natural_supported statements.",
             "False positives per case and per simulated PR use one synthetic repository case as one simulated PR.",
         ],
     }
@@ -859,14 +867,17 @@ def render_markdown(result: dict[str, Any]) -> str:
     lines.extend(_table("Per phrasing category", engine["per_category"]))
     lines.extend(_table("Per mutation operator", engine["per_operator"]))
     high = result["high_severity"]
+    overall_coverage = result["deterministic_coverage_overall"]
     coverage = result["deterministic_coverage_supported"]
     lines.extend([
         "## Coverage and conservative outcomes", "",
         (f"- High-severity claim types: `{', '.join(result['scoring']['high_severity_claim_types'])}`; "
          f"TP `{high['TP']}`, FP `{high['FP']}`, FN `{high['FN']}`, precision `{high['precision']}`, "
          f"recall `{high['recall']}`."),
-        (f"- Deterministic coverage on supported categories: `{coverage['conclusive']}/{coverage['total']}` "
-         f"(`{coverage['rate']}`)."),
+        (f"- Overall deterministic coverage (all labeled statements): `"
+         f"{overall_coverage['conclusive']}/{overall_coverage['total']}` (`{overall_coverage['rate']}`)."),
+        (f"- Supported-phrasing deterministic coverage (correct/drifted canonical and natural_supported only): `"
+         f"{coverage['conclusive']}/{coverage['total']}` (`{coverage['rate']}`)."),
         (f"- Abstained statements: `{overall['abstained']}/{overall['statements']}` "
          f"(`{overall['abstain_rate_all']}`); not extracted: "
          f"`{overall['not_extracted']}/{overall['statements']}`."),

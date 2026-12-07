@@ -468,6 +468,11 @@
     }
   },
   "case_count": 60,
+  "deterministic_coverage_overall": {
+    "conclusive": 653,
+    "rate": 0.60463,
+    "total": 1080
+  },
   "deterministic_coverage_supported": {
     "conclusive": 653,
     "rate": 0.989394,
@@ -1859,7 +1864,7 @@
     "Blueprint targets are goals and are not benchmark results.",
     "N1 is deliberately generous: it flags mentions in mutated cases and never flags unmutated controls.",
     "High-severity metrics follow the worker's breaking-severity claim-type mapping; this is a synthetic proxy.",
-    "Deterministic coverage is conclusive true/false output over canonical and natural_supported correct/drifted statements only.",
+    "Overall deterministic coverage uses all labeled statements; supported-phrasing coverage uses only correct/drifted canonical and natural_supported statements.",
     "False positives per case and per simulated PR use one synthetic repository case as one simulated PR."
   ],
   "provenance": {
@@ -1875,13 +1880,15 @@
     "measurement": "CLI analysis per generated repository only; excludes dataset generation and delivery",
     "total": 1703.82
   },
-  "schema_version": 2,
+  "schema_version": 3,
   "scoring": {
     "F1": "harmonic mean of precision and recall; null when undefined",
     "FN": "drifted statements without false verdict, including abstentions and non-extraction",
     "FP": "correct or decoy statements with false verdict",
     "TN": "correct or decoy statements with true verdict; abstentions are reported separately",
     "TP": "drifted statements with false verdict",
+    "deterministic_coverage_overall": "conclusive true/false verdicts divided by all labeled statements",
+    "deterministic_coverage_supported": "conclusive true/false verdicts divided by correct/drifted statements in supported phrasing categories",
     "high_severity_claim_types": [
       "cli_flag",
       "environment_variable",

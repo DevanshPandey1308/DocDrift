@@ -7,6 +7,17 @@ uses the Python standard library and the core dependencies already required by
 DocDrift. Synthetic results are not human-labeled real-repository results and
 must not be presented as production accuracy.
 
+Deterministic coverage has two distinct denominators. `deterministic_coverage_overall`
+is the share of **all labeled statements** with a conclusive `true` or `false`
+verdict. `deterministic_coverage_supported` is the share of only correct/drifted
+statements in the `canonical` and `natural_supported` phrasing categories with
+such a verdict. The latter excludes unsupported prose, named paraphrases, and
+decoys by design, so it is not overall coverage. Abstentions and missing findings
+are not conclusive in either measure. Extraction rate is reported separately and
+includes findings that are unverifiable. Neither coverage score is the blueprint's
+workflow-level share of findings resolved without LLM assistance: this synthetic
+benchmark does not execute or measure that production workflow.
+
 ## Run it
 
 From the repository root, with the core and CLI dependencies installed and the

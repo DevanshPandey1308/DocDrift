@@ -13,6 +13,7 @@ from unittest.mock import patch
 from benchmark import harness
 from benchmark.harness import (
     OPERATORS,
+    _deterministic_coverage,
     _independent_agreement,
     generate_case,
     generate_dataset,
@@ -152,7 +153,7 @@ class BenchmarkHarnessTests(unittest.TestCase):
 
             with patch("benchmark.harness._write_text", side_effect=write_without_updating_latest):
                 result = run_benchmark(dataset, out, seed=1337, progress=False)
-            self.assertEqual(result["schema_version"], 2)
+            self.assertEqual(result["schema_version"], 3)
             self.assertEqual(result["provenance"]["generator_version"], 3)
             self.assertEqual(len(result["provenance"]["dataset_sha256"]), 64)
             self.assertEqual(len(result["provenance"]["harness_sha256"]), 64)
@@ -164,6 +165,28 @@ class BenchmarkHarnessTests(unittest.TestCase):
             self.assertIn(f"`{result['provenance']['dataset_sha256']}`", markdown)
             self.assertIn(f"`{result['provenance']['harness_sha256']}`", markdown)
             self.assertIn(f"{result['engine']['overall']['abstained']}/{result['statement_count']}", markdown)
+            self.assertEqual(result["deterministic_coverage_overall"]["total"], 18)
+            self.assertEqual(result["deterministic_coverage_supported"]["total"], 11)
+            self.assertIn("Overall deterministic coverage (all labeled statements)", markdown)
+            self.assertIn("Supported-phrasing deterministic coverage", markdown)
+
+    def test_deterministic_coverage_uses_explicit_population_denominator(self) -> None:
+        rows = [
+            {"verdict": "true"},
+            {"verdict": "false"},
+            {"verdict": "unverifiable"},
+            {"verdict": "none"},
+        ]
+        self.assertEqual(_deterministic_coverage(rows), {
+            "conclusive": 2,
+            "total": 4,
+            "rate": 0.5,
+        })
+        self.assertEqual(_deterministic_coverage([]), {
+            "conclusive": 0,
+            "total": 0,
+            "rate": None,
+        })
 
     def test_n1_flags_mentions_only_in_mutated_cases(self) -> None:
         statement = {"subject": "timeout"}

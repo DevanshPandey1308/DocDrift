@@ -11,11 +11,24 @@ negatives). Dataset, harness, and engine SHA-256 fingerprints are recorded in
 each JSON report. The generated datasets are not committed; they can be
 recreated from the recorded seed and generator version.
 
-| Seed | TP | FP | FN | TN | Precision | Recall | F1 | High-severity P / R | Deterministic coverage | CLI p50 / p95 (ms) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1337 | 106 | 0 | 25 | 547 | 1.000 | 0.809 | 0.895 | 1.000 / 0.897 | 653 / 660 (0.989) | 28.006 / 40.864 |
-| 2024 | 126 | 0 | 24 | 532 | 1.000 | 0.840 | 0.913 | 1.000 / 0.973 | 658 / 660 (0.997) | 27.920 / 46.029 |
-| 8675309 | 130 | 0 | 25 | 525 | 1.000 | 0.839 | 0.912 | 1.000 / 0.938 | 655 / 660 (0.992) | 25.857 / 38.680 |
+The follow-up report schema adds overall deterministic coverage, derived from
+the saved outcome totals as `statements - abstained - not_extracted`; the
+underlying seeded benchmark evaluations were not rerun. The coverage values in
+each machine and Markdown report use the denominators stated below. Neither
+metric measures the blueprint's workflow-level share of findings resolved
+without LLM assistance.
+
+| Seed | TP | FP | FN | TN | Precision | Recall | F1 | High-severity P / R | Overall coverage (all 1,080) | Supported-phrasing coverage (660) | CLI p50 / p95 (ms) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1337 | 106 | 0 | 25 | 547 | 1.000 | 0.809 | 0.895 | 1.000 / 0.897 | 653 / 1,080 (0.605) | 653 / 660 (0.989) | 28.006 / 40.864 |
+| 2024 | 126 | 0 | 24 | 532 | 1.000 | 0.840 | 0.913 | 1.000 / 0.973 | 658 / 1,080 (0.609) | 658 / 660 (0.997) | 27.920 / 46.029 |
+| 8675309 | 130 | 0 | 25 | 525 | 1.000 | 0.839 | 0.912 | 1.000 / 0.938 | 655 / 1,080 (0.606) | 655 / 660 (0.992) | 25.857 / 38.680 |
+
+Overall coverage divides conclusive `true`/`false` outcomes by every labeled
+statement. Supported-phrasing coverage divides by correct/drifted statements in
+the canonical and natural-supported categories only. Abstentions and missing
+findings are inconclusive in both denominators; extraction rate is separate.
+The supported-phrasing rate must not be read as overall coverage.
 
 For each seed, see [`seed-1337`](seed-1337/results.md),
 [`seed-2024`](seed-2024/results.md), and

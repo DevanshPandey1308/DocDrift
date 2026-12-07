@@ -55,7 +55,8 @@ Harness SHA-256: `e464f270f8318fd778695862914c7d3e6026c13d389e0e8139648fda4ff108
 ## Coverage and conservative outcomes
 
 - High-severity claim types: `cli_flag, environment_variable, file_path, function_signature, python_version, route`; TP `61`, FP `0`, FN `7`, precision `1.0`, recall `0.897059`.
-- Deterministic coverage on supported categories: `653/660` (`0.989394`).
+- Overall deterministic coverage (all labeled statements): `653/1080` (`0.60463`).
+- Supported-phrasing deterministic coverage (correct/drifted canonical and natural_supported only): `653/660` (`0.989394`).
 - Abstained statements: `208/1080` (`0.192593`); not extracted: `219/1080`.
 - False positives per synthetic repository/simulated PR: `0/60` (`0.0`).
 - A simulated repository case is treated as one simulated PR; these are not live PR latency or real-world rates.
@@ -77,5 +78,5 @@ Harness SHA-256: `e464f270f8318fd778695862914c7d3e6026c13d389e0e8139648fda4ff108
 - Blueprint targets are goals and are not benchmark results.
 - N1 is deliberately generous: it flags mentions in mutated cases and never flags unmutated controls.
 - High-severity metrics follow the worker's breaking-severity claim-type mapping; this is a synthetic proxy.
-- Deterministic coverage is conclusive true/false output over canonical and natural_supported correct/drifted statements only.
+- Overall deterministic coverage uses all labeled statements; supported-phrasing coverage uses only correct/drifted canonical and natural_supported statements.
 - False positives per case and per simulated PR use one synthetic repository case as one simulated PR.

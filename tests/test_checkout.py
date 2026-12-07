@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from docdrift_worker.checkout import (
     CheckoutTimeoutError,
@@ -16,6 +17,21 @@ from git_helpers import create_git_repository
 
 
 class RepositoryCheckoutTests(unittest.IsolatedAsyncioTestCase):
+    async def test_git_fixture_ignores_inherited_empty_config_value(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "source"
+            with patch.dict(
+                "os.environ",
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "core.autocrlf",
+                    "GIT_CONFIG_VALUE_0": "",
+                },
+            ):
+                revisions = create_git_repository(source, ({"README.md": "test\n"},))
+            self.assertEqual(len(revisions), 1)
+            self.assertEqual(len(revisions[0]), 40)
+
     def test_github_url_is_fixed_and_repository_names_are_validated(self) -> None:
         self.assertEqual(
             github_repository_url("fastapi/fastapi"),

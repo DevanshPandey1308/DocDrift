@@ -4,18 +4,18 @@ import argparse
 import contextlib
 import io
 import json
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from git_helpers import run_git
+
 from benchmark.real import __main__ as real
 
 
 def _git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True,
-                          capture_output=True).stdout.strip()
+    return run_git("git", "-C", str(repo), *args)
 
 
 def _init_repo(root: Path) -> Path:
@@ -27,6 +27,27 @@ def _init_repo(root: Path) -> Path:
 
 
 class RealBenchmarkTests(unittest.TestCase):
+    def test_git_mining_ignores_inherited_empty_config_value(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            repo = _init_repo(Path(temp) / "repo")
+            (repo / "README.md").write_text("The default timeout is 30.\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-qm", "base")
+            (repo / "README.md").write_text("The default timeout is 20.\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-qm", "update")
+            with patch.dict(
+                "os.environ",
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "core.autocrlf",
+                    "GIT_CONFIG_VALUE_0": "",
+                },
+            ):
+                rows, commits = real._mine_repo("sample", repo, 10)
+            self.assertEqual(commits, 2)
+            self.assertEqual(len(rows), 1)
+
     def test_hunk_parsing_numbers_equal_pair_and_unequal_skip(self) -> None:
         parsed = real.parse_hunks([
             "@@ -4,1 +4,1 @@", "-The default timeout is 30.", "+The default timeout is 20.",

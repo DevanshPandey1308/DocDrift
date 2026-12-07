@@ -6,6 +6,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -49,9 +50,26 @@ TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+def _git_environment() -> dict[str, str]:
+    """Ignore inherited Git settings while inspecting local benchmark repositories."""
+    environment = os.environ.copy()
+    for key in tuple(environment):
+        if key.upper().startswith("GIT_"):
+            environment.pop(key, None)
+    environment.update(
+        {
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+    )
+    return environment
+
+
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(["git", "-C", str(repo), *args], text=True, encoding="utf-8",
-                            errors="replace", capture_output=True, check=False)
+                            errors="replace", capture_output=True, check=False,
+                            env=_git_environment())
     if check and result.returncode:
         raise RuntimeError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result
@@ -153,7 +171,7 @@ def _mine_repo(name: str, repo: Path, max_commits: int) -> tuple[list[dict[str, 
     command = ["git", "-C", str(repo), "log", "--no-merges", f"-n{max_commits}", "-U0",
                "--format=@@COMMIT%x09%H%x09%P%x09%s", "--", "*.md", "*.markdown", "*.rst", "*.txt"]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                               encoding="utf-8", errors="replace")
+                               encoding="utf-8", errors="replace", env=_git_environment())
     rows: list[dict[str, object]] = []
     commit_meta: tuple[str, str, str] | None = None
     commit_rows: list[dict[str, object]] = []
@@ -285,7 +303,7 @@ def _safe_snapshot(repo: Path, revision: str, target: Path) -> int:
         shutil.rmtree(target)
     target.mkdir(parents=True, exist_ok=True)
     process = subprocess.Popen(["git", "-C", str(repo), "archive", revision], stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE)
+                               stderr=subprocess.PIPE, env=_git_environment())
     written = 0
     try:
         assert process.stdout is not None
