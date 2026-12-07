@@ -25,6 +25,9 @@ services:
     build: .
     image: docdrift-app:local
     env_file: .env
+    environment:
+      DOCDRIFT_GITHUB_APP_PRIVATE_KEY_PATH: ""
+      DOCDRIFT_GITHUB_APP_PRIVATE_KEY: ""
     command: ["python", "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head"]
     depends_on:
       postgres:

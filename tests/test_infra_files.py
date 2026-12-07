@@ -52,6 +52,13 @@ class InfrastructureFileTests(unittest.TestCase):
             services["migrate"]["command"],
             ["python", "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head"],
         )
+        self.assertEqual(
+            services["migrate"]["environment"],
+            {
+                "DOCDRIFT_GITHUB_APP_PRIVATE_KEY_PATH": "",
+                "DOCDRIFT_GITHUB_APP_PRIVATE_KEY": "",
+            },
+        )
         self.assertEqual(services["api"]["command"][0:2], ["uvicorn", "docdrift_api.main:app"])
         self.assertEqual(services["worker"]["command"], ["python", "-m", "docdrift_worker.worker"])
         for name in ("migrate", "api", "worker"):
