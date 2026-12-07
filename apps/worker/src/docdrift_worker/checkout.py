@@ -320,8 +320,12 @@ class GitHubRepositoryCheckout:
         pull_request_number: int,
         head_sha: str,
         base_sha: str | None = None,
+        *,
+        github_repository_id: int | None = None,
+        installation_id: int | None = None,
     ) -> AsyncIterator[Path]:
         """Yield a temporary checkout whose detached HEAD matches ``head_sha``."""
+        del github_repository_id, installation_id
         # Always validate identity before calling an injected resolver.
         github_repository_url(repository_full_name)
         if (

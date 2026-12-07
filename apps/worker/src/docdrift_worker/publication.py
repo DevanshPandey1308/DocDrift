@@ -176,12 +176,29 @@ async def _record_published_suggestion(
 ) -> None:
     """Persist only after GitHub confirms the exact planner-approved suggestion comment."""
     patch = suggestion.decision.patch
+    original_lines = patch.original_text.splitlines() if patch is not None else []
+    replacement_lines = patch.proposed_text.splitlines() if patch is not None else []
+    line_number = suggestion.decision.document_line
+    if isinstance(line_number, int) and not isinstance(line_number, bool) and line_number > 0:
+        original_text = original_lines[line_number - 1] if line_number <= len(original_lines) else None
+        replacement_text = (
+            replacement_lines[line_number - 1] if line_number <= len(replacement_lines) else None
+        )
+    else:
+        original_text = replacement_text = None
     if (
         patch is None
         or suggestion.decision.patch_delivery_eligible is not True
         or suggestion.decision.head_sha != prepared.head_sha.lower()
         or suggestion.decision.document_path != suggestion.finding.claim.document_path
         or suggestion.decision.document_line != suggestion.finding.claim.line
+        or original_text is None
+        or replacement_text is None
+        or original_text != suggestion.finding.claim.text
+        or replacement_text != suggestion.replacement_line
+        or "```" in replacement_text
+        or len(original_text) > 10_000
+        or len(replacement_text) > 10_000
         or isinstance(github_comment_id, bool)
         or not isinstance(github_comment_id, int)
         or github_comment_id < 1
@@ -233,6 +250,8 @@ async def _record_published_suggestion(
             head_sha=run.head_sha,
             document_path=suggestion.decision.document_path,
             document_line=suggestion.decision.document_line,
+            original_text=original_text,
+            replacement_text=replacement_text,
             change_fingerprint=fingerprint,
             publication_status="published",
             github_comment_id=github_comment_id,
@@ -245,6 +264,8 @@ async def _record_published_suggestion(
                     "publication_status": "published",
                     "github_comment_id": github_comment_id,
                     "published_at": datetime.now(UTC),
+                    "original_text": original_text,
+                    "replacement_text": replacement_text,
                 },
             )
         )

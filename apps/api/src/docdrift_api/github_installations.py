@@ -42,6 +42,7 @@ class GitHubInstallationSyncError(RuntimeError):
 class GitHubRepository:
     github_repository_id: int
     full_name: str
+    is_private: bool = False
 
 
 @dataclass(frozen=True)
@@ -337,6 +338,7 @@ class GitHubInstallationClient:
         for repository in repositories:
             repository_id = repository.get("id")
             full_name = repository.get("full_name")
+            is_private = repository.get("private")
             if (
                 isinstance(repository_id, bool)
                 or not isinstance(repository_id, int)
@@ -345,12 +347,13 @@ class GitHubInstallationClient:
                 or len(full_name) > 255
                 or full_name.count("/") != 1
                 or any(not part or part in {".", ".."} for part in full_name.split("/"))
+                or not isinstance(is_private, bool)
             ):
                 raise GitHubInstallationSyncError(
                     "GitHub returned an invalid repository response.",
                     operation="user_repositories",
                 )
-            result[repository_id] = GitHubRepository(repository_id, full_name)
+            result[repository_id] = GitHubRepository(repository_id, full_name, is_private)
         return result
 
     async def synchronize(self, oauth_token: str) -> tuple[GitHubInstallationRepositories, ...]:
@@ -408,6 +411,7 @@ class GitHubInstallationClient:
                     for repository in repositories:
                         repository_id = repository.get("id")
                         full_name = repository.get("full_name")
+                        is_private = repository.get("private")
                         if (
                             isinstance(repository_id, bool)
                             or not isinstance(repository_id, int)
@@ -416,6 +420,7 @@ class GitHubInstallationClient:
                             or len(full_name) > 255
                             or full_name.count("/") != 1
                             or any(not part or part in {".", ".."} for part in full_name.split("/"))
+                            or not isinstance(is_private, bool)
                         ):
                             raise GitHubInstallationSyncError(
                                 "GitHub returned an invalid repository response."
@@ -423,7 +428,7 @@ class GitHubInstallationClient:
                         if repository_id in seen_repositories:
                             continue
                         seen_repositories.add(repository_id)
-                        normalized.append(GitHubRepository(repository_id, full_name))
+                        normalized.append(GitHubRepository(repository_id, full_name, is_private))
                     if any(repo.github_repository_id in user_repositories for repo in normalized):
                         results.append(
                             GitHubInstallationRepositories(installation_id, tuple(normalized))

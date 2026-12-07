@@ -88,6 +88,7 @@ class Repository(TimestampMixin, Base):
     )
     github_repository_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_private: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     installation: Mapped[Installation | None] = relationship(back_populates="repositories")
     runs: Mapped[list[Run]] = relationship(back_populates="repository")
@@ -289,6 +290,8 @@ class PublishedSuggestion(Base):
     head_sha: Mapped[str] = mapped_column(String(128), nullable=False)
     document_path: Mapped[str] = mapped_column(String(1024), nullable=False)
     document_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    original_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    replacement_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     change_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     publication_status: Mapped[str] = mapped_column(String(32), nullable=False)
     github_comment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

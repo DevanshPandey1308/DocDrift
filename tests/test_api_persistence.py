@@ -32,6 +32,7 @@ class PersistenceSchemaTests(unittest.TestCase):
         findings = Base.metadata.tables["analysis_findings"]
         feedback = Base.metadata.tables["feedback_events"]
         suggestions = Base.metadata.tables["published_suggestions"]
+        repositories = Base.metadata.tables["repositories"]
 
         self.assertIn("uq_installations_github_installation_id", {
             item.name for item in installations.constraints
@@ -53,6 +54,9 @@ class PersistenceSchemaTests(unittest.TestCase):
         self.assertIn("uq_suggestion_identity", {item.name for item in suggestions.constraints})
         self.assertIn("fk_suggestion_finding_run", {item.name for item in suggestions.constraints})
         self.assertIn("fk_suggestion_run_repository", {item.name for item in suggestions.constraints})
+        self.assertTrue(suggestions.c.original_text.nullable)
+        self.assertTrue(suggestions.c.replacement_text.nullable)
+        self.assertFalse(repositories.c.is_private.nullable)
         self.assertEqual(feedback.c.actor_github_user_id.nullable, True)
         self.assertEqual(findings.c.evidence.nullable, False)
         self.assertEqual(findings.c.verdict.nullable, False)
@@ -86,7 +90,7 @@ class PersistenceSchemaTests(unittest.TestCase):
         script = ScriptDirectory.from_config(config)
         revision = script.get_current_head()
 
-        self.assertEqual(revision, "0010_suggestion_outcome_identity")
+        self.assertEqual(revision, "0012_private_repository_checkout")
         self.assertIn(RunStatus.AWAITING_ANALYSIS, tuple(RunStatus))
         self.assertTrue((ROOT / "apps/api/migrations/env.py").is_file())
         self.assertEqual(AnalysisFinding.__tablename__, "analysis_findings")

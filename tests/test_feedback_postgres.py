@@ -71,6 +71,7 @@ class FeedbackPostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             dashboard_cookie_secure=False,
         ))
         self.repository_id = 0
+        self.run_id = 0
         self.finding_id = 0
         self.suggestion_ids: list[int] = []
 
@@ -123,6 +124,8 @@ class FeedbackPostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     publication_status="published",
                     github_comment_id=10_000 + index,
                     published_at=datetime.now(UTC),
+                    original_text="Before correction." if index == 0 else None,
+                    replacement_text="After correction." if index == 0 else None,
                 ))
             session.add(DashboardSession(
                 token_hash=_digest(self.session_token),
@@ -134,6 +137,7 @@ class FeedbackPostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ))
             await session.flush()
             self.repository_id = repository.id
+            self.run_id = run.id
             self.finding_id = finding.id
             self.suggestion_ids = list((await session.scalars(
                 select(PublishedSuggestion.id)
@@ -249,6 +253,23 @@ class FeedbackPostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             metrics = self._metrics(client)
             self.assertEqual((metrics["accepted_fixes"], metrics["rejected_fixes"], metrics["pending_suggestions"]), (0, 0, 3))
             self.assertIsNone(metrics["acceptance_rate"])
+
+    async def test_run_detail_authorizes_preview_and_keeps_historical_preview_nullable(self) -> None:
+        with self._with_github_auth(), TestClient(self.app) as client:
+            client.cookies.set("docdrift_session", self.session_token)
+            response = client.get(f"/runs/{self.run_id}")
+            self.assertEqual(response.status_code, 200, response.text)
+            suggestions = response.json()["findings"][0]["suggestions"]
+            self.assertEqual((suggestions[0]["original_text"], suggestions[0]["replacement_text"]),
+                             ("Before correction.", "After correction."))
+            self.assertEqual((suggestions[1]["original_text"], suggestions[1]["replacement_text"]),
+                             (None, None))
+            self.assertEqual((suggestions[2]["original_text"], suggestions[2]["replacement_text"]),
+                             (None, None))
+
+        unauthenticated = TestClient(self.app)
+        self.assertEqual(unauthenticated.get(f"/runs/{self.run_id}").status_code, 401)
+        unauthenticated.close()
 
 
 if __name__ == "__main__":

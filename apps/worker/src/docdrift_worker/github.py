@@ -555,7 +555,7 @@ class GitHubAppCheckRunPublisher:
         app_id: str | None,
         private_key: str | None,
         *,
-        client_factory: type[httpx.AsyncClient] = httpx.AsyncClient,
+        client_factory: Callable[..., httpx.AsyncClient] = httpx.AsyncClient,
     ) -> None:
         if not app_id or not private_key:
             raise GitHubPublicationError(
@@ -617,6 +617,19 @@ class GitHubAppCheckRunPublisher:
         if not isinstance(token, str) or not token:
             raise GitHubPublicationError("GitHub returned an invalid installation token response.")
         return token
+
+    async def create_installation_token(
+        self,
+        client: httpx.AsyncClient,
+        installation_id: int,
+        repository_id: int,
+        *,
+        permissions: Mapping[str, str],
+    ) -> str:
+        """Mint a short-lived, repository-scoped token for an internal API operation."""
+        return await self._installation_token(
+            client, installation_id, repository_id, permissions=permissions
+        )
 
     async def publish(
         self,

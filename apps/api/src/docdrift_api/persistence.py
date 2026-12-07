@@ -19,6 +19,7 @@ class PullRequestRecord:
     pull_request_number: int
     head_sha: str
     base_sha: str | None = None
+    is_private: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,7 @@ async def persist_pull_request(
             installation_id=internal_installation_id,
             github_repository_id=pull_request.github_repository_id,
             full_name=pull_request.repository_full_name,
+            is_private=pull_request.is_private or False,
         )
         await session.execute(repository_insert.on_conflict_do_nothing())
         repository_by_name = await session.scalar(
@@ -119,6 +121,11 @@ async def persist_pull_request(
                 ),
                 installation_id=func.coalesce(
                     internal_installation_id, Repository.installation_id
+                ),
+                is_private=(
+                    pull_request.is_private
+                    if pull_request.is_private is not None
+                    else Repository.is_private
                 ),
                 updated_at=func.now(),
             )

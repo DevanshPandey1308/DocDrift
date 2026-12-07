@@ -9,7 +9,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from docdrift_api.models import AnalysisFinding, Run, RunStatus
+from docdrift_api.config import Settings
+from docdrift_api.models import AnalysisFinding, Repository, Run, RunStatus
 from docdrift_core.index import CodeIndex, build_index
 from docdrift_core.llm_client import GroundedLLMClient
 from docdrift_core.models import Claim, ClaimType, Evidence, Finding, Verdict
@@ -31,6 +32,7 @@ from .fix_integration import (
 )
 from .llm_provider import RunLLMControls
 from .noise import FindingExclusions, RepositoryConfigError, load_finding_exclusions
+from .private_checkout import GitHubInstallationRepositoryCheckout
 
 logger = logging.getLogger(__name__)
 CORE_ANALYSIS_TIMEOUT_SECONDS = 25.0
@@ -47,6 +49,9 @@ class RunIdentity:
     pull_request_number: int
     head_sha: str
     base_sha: str | None
+    github_repository_id: int | None = None
+    installation_id: int | None = None
+    is_private: bool = False
 
 
 def _claim_evidence(claim: Claim, index: CodeIndex, initial: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
@@ -124,7 +129,9 @@ async def _claim_run(
     async with session_factory() as session, session.begin():
         run = await session.scalar(
             select(Run)
-            .options(selectinload(Run.repository))
+            .options(
+                selectinload(Run.repository).selectinload(Repository.installation)
+            )
             .where(Run.id == run_id)
             .with_for_update()
         )
@@ -146,6 +153,10 @@ async def _claim_run(
         if run.status != RunStatus.RUNNING:
             run.status = RunStatus.RUNNING
             await session.flush()
+        installation_id = None
+        installation = getattr(run.repository, "installation", None)
+        if installation is not None:
+            installation_id = installation.github_installation_id
         return (
             RunIdentity(
                 run_id=run.id,
@@ -153,6 +164,9 @@ async def _claim_run(
                 pull_request_number=run.pull_request_number,
                 head_sha=run.head_sha,
                 base_sha=getattr(run, "base_sha", None),
+                github_repository_id=getattr(run.repository, "github_repository_id", None),
+                installation_id=installation_id,
+                is_private=getattr(run.repository, "is_private", False),
             ),
             RunStatus.RUNNING.value,
         )
@@ -243,7 +257,9 @@ def _decode_findings(stdout: bytes) -> list[Finding]:
 
 
 async def _analyze_repository(
-    repository_root: Path, changed_paths: tuple[str, ...] | None = None
+    repository_root: Path,
+    changed_paths: tuple[str, ...] | None = None,
+    source_exclude_patterns: tuple[str, ...] = (),
 ) -> list[Finding]:
     """Run the existing deterministic CLI in a killable, bounded subprocess."""
     try:
@@ -260,6 +276,8 @@ async def _analyze_repository(
         ]
         for changed_path in changed_paths or ():
             arguments.append(f"--changed-path={changed_path}")
+        for pattern in source_exclude_patterns:
+            arguments.append(f"--source-exclude={pattern}")
         process = await asyncio.create_subprocess_exec(
             *arguments,
             cwd=repository_root,
@@ -334,7 +352,8 @@ async def run_analysis_pipeline(
     session_factory: async_sessionmaker[AsyncSession],
     run_id: int,
     *,
-    checkout_component: GitHubRepositoryCheckout | None = None,
+    checkout_component: GitHubRepositoryCheckout | GitHubInstallationRepositoryCheckout | None = None,
+    settings: Settings | None = None,
     fix_candidate_client: FixCandidateClient | None = None,
     verification_client: GroundedVerificationClient | None = None,
     verified_fix_sink: list[VerifiedFixSuggestion] | None = None,
@@ -350,23 +369,50 @@ async def run_analysis_pipeline(
         extra={"run_id": identity.run_id, "repository": identity.repository_full_name},
     )
 
-    checkout = checkout_component or GitHubRepositoryCheckout()
+    if checkout_component is not None:
+        checkout = checkout_component
+    elif identity.is_private:
+        configuration = settings or Settings.from_env()
+        checkout = GitHubInstallationRepositoryCheckout(
+            configuration.github_app_id,
+            configuration.github_app_private_key,
+        )
+    else:
+        checkout = GitHubRepositoryCheckout()
     try:
-        async with checkout.checkout(
-            identity.repository_full_name,
-            identity.pull_request_number,
-            identity.head_sha,
-            base_sha=identity.base_sha,
-        ) as repository_root:
+        if identity.is_private:
+            checkout_context = checkout.checkout(
+                identity.repository_full_name,
+                identity.pull_request_number,
+                identity.head_sha,
+                base_sha=identity.base_sha,
+                github_repository_id=identity.github_repository_id,
+                installation_id=identity.installation_id,
+            )
+        else:
+            checkout_context = checkout.checkout(
+                identity.repository_full_name,
+                identity.pull_request_number,
+                identity.head_sha,
+                base_sha=identity.base_sha,
+            )
+        async with checkout_context as repository_root:
             root = Path(repository_root)
-            changed_paths = await changed_python_paths(
-                root, identity.base_sha, identity.head_sha
+            exclusions = load_finding_exclusions(root)
+            changed_python = getattr(checkout, "changed_python_paths", None)
+            changed_markdown = getattr(checkout, "changed_markdown_lines", None)
+            if identity.is_private and callable(changed_python) and callable(changed_markdown):
+                changed_paths = await changed_python(root, identity.base_sha, identity.head_sha)
+                markdown_added_lines = await changed_markdown(root, identity.base_sha, identity.head_sha)
+            else:
+                changed_paths = await changed_python_paths(root, identity.base_sha, identity.head_sha)
+                markdown_added_lines = await changed_markdown_lines(root, identity.base_sha, identity.head_sha)
+            findings = await _analyze_repository(root, changed_paths, exclusions.source_patterns)
+            code_index = (
+                build_index(root, exclude_patterns=exclusions.source_patterns)
+                if llm_controls is not None
+                else None
             )
-            markdown_added_lines = await changed_markdown_lines(
-                root, identity.base_sha, identity.head_sha
-            )
-            findings = await _analyze_repository(root, changed_paths)
-            code_index = build_index(root) if llm_controls is not None else None
             effective_verification_client = verification_client
             if llm_controls is not None and code_index is not None and not code_index.errors:
                 grounded_client = GroundedLLMClient(

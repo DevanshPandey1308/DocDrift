@@ -131,10 +131,11 @@ def analyze(
     source_dirs: tuple[str, ...] = (".",),
     *,
     changed_paths: tuple[str, ...] | None = None,
+    source_exclude_patterns: tuple[str, ...] = (),
 ) -> tuple[list[Finding], CodeIndex, list[Claim]]:
     root = root.resolve()
     claims = extract_documents(discover_markdown(root, docs_dirs), root)
-    index = build_index(root, source_dirs)
+    index = build_index(root, source_dirs, exclude_patterns=source_exclude_patterns)
     _record_scanned_scope_paths(root, docs_dirs, index)
     for claim in claims:
         document = root / claim.document_path

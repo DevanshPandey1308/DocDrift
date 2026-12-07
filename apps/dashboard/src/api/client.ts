@@ -27,7 +27,8 @@ const RunDetailSchema = RunSchema.extend({
     verification_method: z.string(), deterministic: z.boolean(), ignored: z.boolean(), ignore_reason: z.string().nullable(),
     evidence: z.array(z.object({ path: z.string(), line: z.number(), snippet: z.string() })),
     suggestions: z.array(z.object({ id: z.number(), publication_status: z.string(), document_path: z.string(),
-      document_line: z.number(), head_sha: z.string(), published_at: z.string().nullable() })),
+      document_line: z.number(), head_sha: z.string(), published_at: z.string().nullable(),
+      original_text: z.string().nullable(), replacement_text: z.string().nullable() })),
   })),
 });
 const MetricsSchema = z.object({ accepted_fixes: z.number(), rejected_fixes: z.number(), false_positives: z.number(), pending_suggestions: z.number(),

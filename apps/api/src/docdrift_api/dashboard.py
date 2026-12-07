@@ -122,6 +122,8 @@ class SuggestionResponse(BaseModel):
     document_line: int
     head_sha: str
     published_at: datetime | None
+    original_text: str | None
+    replacement_text: str | None
 
 
 class FindingResponse(BaseModel):
@@ -480,6 +482,8 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                 document_line=item.document_line,
                 head_sha=item.head_sha,
                 published_at=item.published_at,
+                original_text=(item.original_text if item.publication_status == "published" else None),
+                replacement_text=(item.replacement_text if item.publication_status == "published" else None),
             ))
         details = [FindingResponse(
             id=item.id,

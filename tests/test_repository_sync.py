@@ -107,8 +107,8 @@ class GitHubInstallationClientTests(unittest.IsolatedAsyncioTestCase):
             requests.append((request.url.path, request.headers.get("authorization"), request.url.params.get("page")))
             if request.url.path == "/user/repos":
                 return httpx.Response(200, json=[
-                    {"id": 100, "full_name": "org/one"},
-                    {"id": 101, "full_name": "org/two"},
+                    {"id": 100, "full_name": "org/one", "private": False},
+                    {"id": 101, "full_name": "org/two", "private": False},
                 ])
             if request.url.path == "/app/installations":
                 self.assertTrue(request.headers["authorization"].startswith("Bearer app-jwt"))
@@ -120,8 +120,8 @@ class GitHubInstallationClientTests(unittest.IsolatedAsyncioTestCase):
                 installation_token = request.headers["authorization"]
                 if installation_token.endswith("17"):
                     if request.url.params.get("page") == "1":
-                        return httpx.Response(200, json={"total_count": 2, "repositories": [{"id": 100, "full_name": "org/one"}]})
-                    return httpx.Response(200, json={"total_count": 2, "repositories": [{"id": 101, "full_name": "org/two"}]})
+                        return httpx.Response(200, json={"total_count": 2, "repositories": [{"id": 100, "full_name": "org/one", "private": False}]})
+                    return httpx.Response(200, json={"total_count": 2, "repositories": [{"id": 101, "full_name": "org/two", "private": False}]})
                 return httpx.Response(200, json={"total_count": 0, "repositories": []})
             self.fail(f"Unexpected request: {request.url}")
             return httpx.Response(500)
@@ -163,13 +163,13 @@ class GitHubInstallationClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_duplicate_installation_and_repository_ids_are_deduplicated(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/user/repos":
-                return httpx.Response(200, json=[{"id": 100, "full_name": "org/one"}])
+                return httpx.Response(200, json=[{"id": 100, "full_name": "org/one", "private": False}])
             if request.url.path == "/app/installations":
                 return httpx.Response(200, json=[{"id": 17}, {"id": 17}])
             if request.url.path.endswith("/access_tokens"):
                 return httpx.Response(201, json={"token": "installation-token"})
             return httpx.Response(200, json={"total_count": 2, "repositories": [
-                {"id": 100, "full_name": "org/one"}, {"id": 100, "full_name": "org/renamed"},
+                {"id": 100, "full_name": "org/one", "private": False}, {"id": 100, "full_name": "org/renamed", "private": False},
             ]})
 
         with patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"):
@@ -322,8 +322,8 @@ class RepositorySyncRouteTests(unittest.TestCase):
             requests.append((request.url.path, request.headers.get("authorization")))
             if request.url.path == "/user/repos":
                 return httpx.Response(200, json=[
-                    {"id": 100, "full_name": "DevanshPandey1308/docdrift-test-repo"},
-                    {"id": 200, "full_name": "owner/not-installed"},
+                    {"id": 100, "full_name": "DevanshPandey1308/docdrift-test-repo", "private": False},
+                    {"id": 200, "full_name": "owner/not-installed", "private": False},
                 ])
             if request.url.path == "/app/installations":
                 return httpx.Response(200, json=[{"id": 17}])
@@ -333,7 +333,7 @@ class RepositorySyncRouteTests(unittest.TestCase):
                 return httpx.Response(200, json={
                     "total_count": 1,
                     "repositories": [
-                        {"id": 100, "full_name": "DevanshPandey1308/docdrift-test-repo"}
+                        {"id": 100, "full_name": "DevanshPandey1308/docdrift-test-repo", "private": False}
                     ],
                 })
             self.fail(f"Unexpected GitHub request: {request.url.path}")
@@ -416,14 +416,14 @@ class RepositorySyncRouteTests(unittest.TestCase):
             def handler(request: httpx.Request) -> httpx.Response:
                 if request.url.path == "/user/repos":
                     self.assertEqual(request.headers["authorization"], "Bearer oauth-token")
-                    return httpx.Response(200, json=[{"id": 100, "full_name": "org/visible"}])
+                    return httpx.Response(200, json=[{"id": 100, "full_name": "org/visible", "private": False}])
                 if request.url.path == "/app/installations":
                     self.assertEqual(request.headers["authorization"], "Bearer app-jwt")
                     return httpx.Response(200, json=[{"id": 17}])
                 if request.url.path.endswith("/access_tokens"):
                     return httpx.Response(201, json={"token": "hidden-installation-token"})
                 return httpx.Response(200, json={"total_count": 1, "repositories": [
-                    {"id": 100, "full_name": "org/visible"},
+                    {"id": 100, "full_name": "org/visible", "private": False},
                 ]})
 
             return httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs)

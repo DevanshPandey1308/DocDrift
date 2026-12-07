@@ -100,6 +100,32 @@ The worker stores a review-comment line only when the claim's exact Markdown lin
 
 `docdrift_worker.fix_delivery.plan_verified_fix_delivery` is a pure planning boundary. It requires the complete successful edited-region verification result, a patch that exactly matches that result, a valid changed-line map, and matching analyzed/current PR head SHAs. A safe target line in the PR diff selects `inline_suggestion`; all other cases retain the existing finding as the annotation/summary fallback. The worker passes planner-approved suggestions to the publisher in memory during the same job invocation. The publisher substitutes a GitHub suggestion block into that finding's existing budgeted inline comment only when the plan, finding, location, and head still match and the live PR revision check succeeds. Existing severity thresholds, comment budgets, ignore rules, run idempotency, and stale-run protections still apply. Candidate patches and verification results are not persisted, so a retry after transient proposal data is lost safely publishes the original finding without a suggestion.
 
+## Private repository checkout
+
+Migration `0012_private_repository_checkout` records repository visibility from the signed
+GitHub webhook and the authenticated App inventory. For a private repository, the worker
+requires the persisted GitHub repository ID and its associated App installation ID, then
+mints an installation token restricted to that repository with `contents: read` and
+`pull_requests: read`. It requests an archive for the webhook-pinned head SHA directly over
+HTTPS and validates the PR head/base before using its diff as an inline-location map.
+The short-lived token is sent only in an in-process HTTP authorization header; it is not
+passed to Git, written to the archive, persisted, or logged. Redirects are limited to
+GitHub's HTTPS codeload host. Archive extraction rejects traversal, links, special files,
+oversized payloads and excessive entries. The temporary checkout is deleted after analysis.
+Until a complete private-repository Python impact map is available, private repositories
+use a conservative full scan; an unavailable or stale PR diff disables inline suggestions.
+Public repositories continue using the existing pinned Git checkout.
+
+## Repository settings workflow
+
+Repository behavior remains configured by `.docdrift.yml`. The dashboard Settings page
+validates supported glob exclusions, claim-ID ignores, severity, and inline comment limits,
+then offers copy/download and a generated file preview. It does not persist configuration
+to DocDrift or mutate GitHub; the maintainer adds the file at the repository root and commits
+it for a subsequent analysis. `source.exclude` patterns are passed to the shared core index
+and matching paths are omitted from source evidence. Invalid configuration fails analysis
+rather than being silently ignored.
+
 ## Explicit feedback persistence
 
 Migration `0008_feedback_events` adds an append-only feedback ledger for explicit
@@ -147,9 +173,14 @@ provide the required identifiers.
 
 The worker writes a published-suggestion row only after GitHub returns a successful inline
 comment response for a planner-approved suggestion. The record includes the finding/run/repo,
-analyzed head, path/line, SHA-256 patch fingerprint, and comment ID. Retries update the same
-identity. Candidate proposals and failed/stale publication attempts do not create accepted
-feedback records. The dashboard routes are `POST /suggestions/{id}/feedback` for accepted or
+analyzed head, path/line, SHA-256 patch fingerprint, comment ID, and the exact physical
+before/after documentation lines from the verified patch. Migration `0011_verified_suggestion_preview`
+adds nullable text fields so older published suggestions remain readable. The authorized run-detail
+API exposes preview text only for published suggestions; it does not expose unverified candidates.
+The dashboard labels the preview as a verified proposal and explains that feedback records a
+decision but does not apply the GitHub suggestion. Retries update the same identity. Candidate
+proposals and failed/stale publication attempts do not create accepted feedback records. The dashboard
+routes are `POST /suggestions/{id}/feedback` for accepted or
 rejected outcomes, `POST /findings/{id}/feedback` for false-positive reports, `GET
 /runs/{id}/feedback`, `GET /findings/{id}/feedback`, and
 `GET /repositories/{id}/feedback/metrics`. The metrics response gives accepted, rejected,

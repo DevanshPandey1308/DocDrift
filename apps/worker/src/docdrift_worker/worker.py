@@ -158,7 +158,8 @@ async def process_run(ctx: dict[str, Any], run_id: int) -> dict[str, str | int]:
             or DeterministicDefaultFixCandidateClient()
         )
         analysis_options: dict[str, Any] = {
-            "checkout_component": ctx.get("checkout_component")
+            "checkout_component": ctx.get("checkout_component"),
+            "settings": ctx.get("settings"),
         }
         candidate_client = effective_fix_client
         if llm_controls is not None:

@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { API, detail } from "./test/handlers";
 import { server } from "./test/server";
@@ -42,9 +42,11 @@ describe("dashboard", () => {
   it("shows finding claim, source evidence, and records suggestion feedback", async () => {
     document.cookie = "docdrift_csrf=test-token; path=/";
     const user = userEvent.setup(); mount("/runs/31");
-    expect(await screen.findByText("The create_user function accepts name and email.")).toBeInTheDocument();
+    expect(await screen.findAllByText("The create_user function accepts name and email.")).toHaveLength(2);
     expect(screen.getByText((_content, element) => element?.textContent === "src/api.py:4")).toBeInTheDocument();
     expect(screen.getByText("def create_user(name):")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Verified correction preview" })).toHaveTextContent("Before");
+    expect(screen.getByText("The create_user function accepts name.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Accept" }));
     expect(await screen.findByText("Feedback recorded: fix accepted.")).toBeInTheDocument();
   });
@@ -126,6 +128,26 @@ describe("dashboard", () => {
     server.use(http.get(`${API}/repositories`, () => HttpResponse.json([])));
     mount("/repositories");
     expect(await screen.findByText("No repositories available")).toBeInTheDocument();
+  });
+
+  it("generates repository settings without claiming server-side persistence", async () => {
+    const user = userEvent.setup();
+    mount("/settings");
+    expect(await screen.findByText(/does not change github or save settings to the server/i)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/documentation exclusions/i), "docs/generated/**");
+    await user.type(screen.getByLabelText(/source exclusions/i), "src/generated/**");
+    expect((screen.getByLabelText("Generated .docdrift.yml") as HTMLTextAreaElement).value).toContain('docs/generated/**');
+    expect((screen.getByLabelText("Generated .docdrift.yml") as HTMLTextAreaElement).value).toContain('src/generated/**');
+  });
+
+  it("reports when clipboard access is unavailable and keeps download available", async () => {
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("clipboard denied"));
+    const user = userEvent.setup();
+    mount("/settings");
+    await user.click(await screen.findByRole("button", { name: "Copy configuration" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Clipboard access was unavailable");
+    expect(screen.getByRole("button", { name: "Download .docdrift.yml" })).toBeEnabled();
+    writeText.mockRestore();
   });
 
   it("synchronizes repositories with CSRF and reports success only after the API accepts it", async () => {

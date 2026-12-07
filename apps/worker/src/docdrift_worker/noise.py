@@ -21,6 +21,7 @@ class RepositoryConfigError(ValueError):
 @dataclass(frozen=True, slots=True)
 class FindingExclusions:
     document_patterns: tuple[str, ...] = ()
+    source_patterns: tuple[str, ...] = ()
     claim_reasons: dict[str, str] | None = None
     inline_min: str = "breaking"
     max_inline_comments: int = 5
@@ -114,17 +115,17 @@ def _parse_subset(content: str) -> dict[str, object]:
             if value != "1":
                 raise RepositoryConfigError(".docdrift.yml requires version: 1.")
             result[key] = 1
-        elif key == "docs":
+        elif key in {"docs", "source"}:
             if value:
-                raise RepositoryConfigError("docs must be a mapping.")
-            docs: dict[str, object] = {}
+                raise RepositoryConfigError(f"{key} must be a mapping.")
+            scope: dict[str, object] = {}
             while index < len(lines) and lines[index][0] == 2:
                 child_key, child_value = _split_field(lines[index][1])
                 index += 1
-                if child_key != "exclude" or child_key in docs:
-                    raise RepositoryConfigError("docs supports one exclude list.")
-                docs[child_key], index = _list_value(lines, index, child_value, 4)
-            result[key] = docs
+                if child_key != "exclude" or child_key in scope:
+                    raise RepositoryConfigError(f"{key} supports one exclude list.")
+                scope[child_key], index = _list_value(lines, index, child_value, 4)
+            result[key] = scope
         elif key == "findings":
             if value:
                 raise RepositoryConfigError("findings must be a mapping.")
@@ -219,9 +220,9 @@ def load_finding_exclusions(
         except (OSError, UnicodeError) as error:
             raise RepositoryConfigError(".docdrift.yml could not be read as UTF-8.") from error
         data = _parse_subset(content)
-        if "version" not in data or set(data) - {"version", "docs", "findings", "severity"}:
+        if "version" not in data or set(data) - {"version", "docs", "source", "findings", "severity"}:
             raise RepositoryConfigError(
-                ".docdrift.yml requires version: 1 and supports only docs/findings/severity."
+                ".docdrift.yml requires version: 1 and supports only docs/source/findings/severity."
             )
     docs = data.get("docs", {})
     if not isinstance(docs, dict):
@@ -230,6 +231,14 @@ def load_finding_exclusions(
     if not isinstance(patterns_value, list):
         raise RepositoryConfigError("docs.exclude must be a list of path patterns.")
     patterns = tuple(_path_pattern(item) for item in patterns_value)
+
+    source = data.get("source", {})
+    if not isinstance(source, dict):
+        raise RepositoryConfigError("source must be a mapping.")
+    source_patterns_value = source.get("exclude", [])
+    if not isinstance(source_patterns_value, list):
+        raise RepositoryConfigError("source.exclude must be a list of path patterns.")
+    source_patterns = tuple(_path_pattern(item) for item in source_patterns_value)
 
     findings = data.get("findings", {})
     if not isinstance(findings, dict):
@@ -299,6 +308,7 @@ def load_finding_exclusions(
 
     return FindingExclusions(
         document_patterns=patterns,
+        source_patterns=source_patterns,
         claim_reasons=reasons,
         inline_min=inline_min,
         max_inline_comments=max_inline_comments,

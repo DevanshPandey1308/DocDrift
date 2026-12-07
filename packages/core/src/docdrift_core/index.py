@@ -6,7 +6,7 @@ import ast
 import os
 import tomllib
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .models import AnalysisError, Evidence
@@ -416,7 +416,12 @@ class _Visitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def build_index(root: Path, source_dirs: tuple[str, ...] = (".",)) -> CodeIndex:
+def build_index(
+    root: Path,
+    source_dirs: tuple[str, ...] = (".",),
+    *,
+    exclude_patterns: tuple[str, ...] = (),
+) -> CodeIndex:
     root = root.resolve()
     index = CodeIndex(root=root, source_scopes=source_dirs)
     candidates_by_path: dict[str, Path] = {}
@@ -429,17 +434,36 @@ def build_index(root: Path, source_dirs: tuple[str, ...] = (".",)) -> CodeIndex:
         if base.is_file():
             candidates = [base] if base.suffix == ".py" else []
             scoped_paths = [base]
-            index.scanned_paths.add(base.relative_to(root).as_posix())
+            rel = base.relative_to(root).as_posix()
+            if any(PurePosixPath(rel).match(pattern) for pattern in exclude_patterns):
+                continue
+            index.scanned_paths.add(rel)
         else:
             candidates = []
             for current, directories, files in os.walk(base):
                 current_path = Path(current)
-                index.scanned_paths.add(current_path.relative_to(root).as_posix())
-                directories[:] = sorted(name for name in directories if not _excluded_directory(name))
+                current_rel = current_path.relative_to(root).as_posix()
+                if current_rel != "." and any(
+                    PurePosixPath(current_rel).match(pattern) for pattern in exclude_patterns
+                ):
+                    directories[:] = []
+                    continue
+                index.scanned_paths.add(current_rel)
+                directories[:] = sorted(
+                    name
+                    for name in directories
+                    if not _excluded_directory(name)
+                    and not any(
+                        PurePosixPath((current_path / name).relative_to(root).as_posix()).match(pattern)
+                        for pattern in exclude_patterns
+                    )
+                )
                 for name in files:
                     path = current_path / name
-                    scoped_paths.append(path)
                     rel = path.relative_to(root).as_posix()
+                    if any(PurePosixPath(rel).match(pattern) for pattern in exclude_patterns):
+                        continue
+                    scoped_paths.append(path)
                     index.scanned_paths.add(rel)
                     if path.suffix == ".py":
                         candidates.append(path)

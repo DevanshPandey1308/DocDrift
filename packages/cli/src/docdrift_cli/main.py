@@ -18,6 +18,7 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--repo", required=True, metavar="PATH", help="repository root")
     check.add_argument("--docs", action="append", metavar="PATH", help="documentation scope (repeatable; default: repository root)")
     check.add_argument("--source", action="append", metavar="PATH", help="Python source scope (repeatable; default: repository root)")
+    check.add_argument("--source-exclude", action="append", metavar="GLOB", help="exclude a repository-relative source path pattern (repeatable)")
     check.add_argument("--changed-path", action="append", metavar="PATH", help="repository-relative changed Python source path (repeatable; falls back to full scan if impact is uncertain)")
     check.add_argument("--format", choices=("text", "json"), default="text", help="output format")
     return parser
@@ -35,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
         tuple(args.docs or ["."]),
         tuple(args.source or ["."]),
         changed_paths=tuple(args.changed_path) if args.changed_path else None,
+        source_exclude_patterns=tuple(args.source_exclude or ()),
     )
     errors = [to_dict(error) for error in index.errors]
     payload = {"schema_version": "1", "findings": [to_dict(f) for f in findings], "errors": errors}

@@ -47,6 +47,7 @@ async def persist_repository_sync(
                         installation_id=installation_id,
                         github_repository_id=repository_data.github_repository_id,
                         full_name=repository_data.full_name,
+                        is_private=repository_data.is_private,
                     )
                     .on_conflict_do_nothing()
                 )
@@ -80,6 +81,7 @@ async def persist_repository_sync(
                         installation_id=installation_id,
                         github_repository_id=repository_data.github_repository_id,
                         full_name=repository_data.full_name,
+                        is_private=repository_data.is_private,
                     )
                 )
                 synchronized += 1

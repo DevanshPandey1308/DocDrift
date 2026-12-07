@@ -96,6 +96,9 @@ def _pull_request_record(payload: dict[str, Any]) -> PullRequestRecord:
     repository_id = _positive_integer(
         repository.get("id"), "repository.id", optional=True
     )
+    is_private = repository.get("private")
+    if is_private is not None and not isinstance(is_private, bool):
+        raise PayloadValidationError("repository.private must be a boolean.")
     pull_request_number = _positive_integer(pull_request.get("number"), "pull_request.number")
     head_sha = _required_text(head.get("sha"), "pull_request.head.sha", 128)
     base_sha: str | None = None
@@ -122,6 +125,7 @@ def _pull_request_record(payload: dict[str, Any]) -> PullRequestRecord:
         pull_request_number=pull_request_number,
         head_sha=head_sha,
         base_sha=base_sha,
+        is_private=is_private,
     )
 
 

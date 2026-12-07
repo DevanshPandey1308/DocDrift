@@ -75,8 +75,15 @@ export function FindingCard({
               <div className="suggestion-copy">
                 <div className="suggestion-title"><StatusBadge value="published" /><strong>Verified suggestion published</strong></div>
                 <p><span>{suggestion.document_path}</span>:{suggestion.document_line} · head {suggestion.head_sha.slice(0, 8)}</p>
+                {suggestion.original_text !== null && suggestion.replacement_text !== null ? (
+                  <section className="correction-preview" aria-label="Verified correction preview">
+                    <p className="section-label">Verified correction preview</p>
+                    <div><span>Before</span><pre><code>{suggestion.original_text}</code></pre></div>
+                    <div><span>After</span><pre><code>{suggestion.replacement_text}</code></pre></div>
+                  </section>
+                ) : <small>Preview unavailable for this historical suggestion.</small>}
                 {currentDecision && <p className="current-feedback" role="status">Current decision: {currentDecision.replaceAll("_", " ")}</p>}
-                <small>The API stores the suggestion’s publication identity, not its proposed diff.</small>
+                <small>Feedback records your decision; it does not apply the correction. Use the suggestion on GitHub to apply it.</small>
               </div>
               <div className="feedback-actions" aria-label="Suggestion feedback">
                 <Button variant="primary" disabled={pending || currentDecision === "fix_accepted"} onClick={() => onFeedback("suggestions", suggestion.id, "fix_accepted")}>

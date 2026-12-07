@@ -3,11 +3,13 @@ from __future__ import annotations
 import os
 import unittest
 import uuid
+from dataclasses import replace
 
 from docdrift_api.database import normalize_async_database_url
 from docdrift_api.models import (
     AnalysisFinding,
     Installation,
+    PublishedSuggestion,
     Repository,
     Run,
     RunStatus,
@@ -15,7 +17,12 @@ from docdrift_api.models import (
 )
 from docdrift_api.persistence import PullRequestRecord, persist_pull_request
 from docdrift_core.models import Claim, ClaimType, Evidence, Finding, Verdict
+from docdrift_core.patches import create_span_patch
+from docdrift_worker.fix_delivery import FixDeliveryDecision, FixDeliveryMode, FixDeliveryStatus
+from docdrift_worker.fix_integration import VerifiedFixSuggestion
+from docdrift_worker.github import GitHubPublicationError
 from docdrift_worker.pipeline import _persist_findings_and_complete
+from docdrift_worker.publication import PublicationInput, _record_published_suggestion
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -135,6 +142,105 @@ class PostgreSQLPersistenceTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertIsNone(stored_delivery)
         self.assertEqual(run_count, 1)
+
+    async def test_private_visibility_and_verified_preview_persist_with_full_identity(self) -> None:
+        created = await persist_pull_request(
+            self.sessions,
+            delivery_id=self.delivery_ids[0],
+            pull_request=PullRequestRecord(
+                repository_full_name=self.repository_name,
+                github_repository_id=self.repository_id,
+                installation_id=self.installation_id,
+                pull_request_number=1,
+                head_sha="d" * 40,
+                is_private=True,
+            ),
+        )
+        assert created.run_id is not None
+        finding = Finding(
+            Claim(
+                id="claim-preview-1", type=ClaimType.DEFAULT, subject="timeout", expected=30,
+                text="The default timeout is 30 seconds.", document_path="docs/README.md",
+                line=4, span_start=0, span_end=36,
+            ),
+            Verdict.FALSE,
+            "The source sets 60.",
+            (Evidence("src/api.py", 1, "def connect(timeout=60):"),),
+            "static_python",
+        )
+        async with self.sessions() as session, session.begin():
+            run = await session.scalar(select(Run).where(Run.id == created.run_id))
+            assert run is not None
+            run.status = RunStatus.RUNNING
+        await _persist_findings_and_complete(self.sessions, created.run_id, [finding])
+        async with self.sessions() as session, session.begin():
+            persisted_finding = await session.scalar(
+                select(AnalysisFinding).where(AnalysisFinding.run_id == created.run_id)
+            )
+            run = await session.scalar(select(Run).where(Run.id == created.run_id))
+            repository = await session.scalar(
+                select(Repository).where(Repository.full_name == self.repository_name)
+            )
+            assert persisted_finding is not None and run is not None and repository is not None
+            repository_id = repository.id
+
+        document = "Header\nLine two\nLine three\nThe default timeout is 30 seconds.\n"
+        replacement = "The default timeout is 60 seconds."
+        start = document.index(finding.claim.text)
+        patch = create_span_patch(
+            document,
+            start_offset=start,
+            end_offset=start + len(finding.claim.text),
+            expected_original=finding.claim.text,
+            replacement_text=replacement,
+        )
+        decision = FixDeliveryDecision(
+            mode=FixDeliveryMode.INLINE_SUGGESTION,
+            status=FixDeliveryStatus.READY,
+            patch_delivery_eligible=True,
+            patch=patch,
+            document_path=finding.claim.document_path,
+            document_line=finding.claim.line,
+            head_sha="d" * 40,
+            reason="verified for integration test",
+        )
+        suggestion = VerifiedFixSuggestion(
+            decision=decision,
+            claim_id=finding.claim.id,
+            finding=finding,
+            replacement_line=replacement,
+        )
+        prepared = PublicationInput(
+            run_id=created.run_id,
+            repository=self.repository_name,
+            repository_id=repository_id,
+            installation_id=self.installation_id,
+            pull_request_number=1,
+            head_sha="d" * 40,
+            check_run_id=None,
+            findings=(),
+        )
+        invalid_suggestion = replace(
+            suggestion,
+            decision=replace(decision, patch_delivery_eligible=False),
+        )
+        with self.assertRaises(GitHubPublicationError):
+            await _record_published_suggestion(self.sessions, prepared, invalid_suggestion, 998)
+        await _record_published_suggestion(self.sessions, prepared, suggestion, 999)
+
+        async with self.sessions() as session:
+            stored_repo = await session.scalar(
+                select(Repository).where(Repository.full_name == self.repository_name)
+            )
+            stored = await session.scalar(
+                select(PublishedSuggestion).where(PublishedSuggestion.github_comment_id == 999)
+            )
+        self.assertIsNotNone(stored_repo)
+        self.assertTrue(stored_repo.is_private)
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.original_text, "The default timeout is 30 seconds.")
+        self.assertEqual(stored.replacement_text, "The default timeout is 60 seconds.")
+        self.assertEqual(stored.head_sha, "d" * 40)
 
     async def test_findings_and_evidence_persist_once_with_completed_state(self) -> None:
         created = await persist_pull_request(
