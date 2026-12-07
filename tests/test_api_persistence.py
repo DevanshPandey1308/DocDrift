@@ -86,7 +86,7 @@ class PersistenceSchemaTests(unittest.TestCase):
         script = ScriptDirectory.from_config(config)
         revision = script.get_current_head()
 
-        self.assertEqual(revision, "0009_dashboard_auth_suggestions")
+        self.assertEqual(revision, "0010_suggestion_outcome_identity")
         self.assertIn(RunStatus.AWAITING_ANALYSIS, tuple(RunStatus))
         self.assertTrue((ROOT / "apps/api/migrations/env.py").is_file())
         self.assertEqual(AnalysisFinding.__tablename__, "analysis_findings")

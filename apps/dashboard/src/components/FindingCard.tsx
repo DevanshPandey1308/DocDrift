@@ -66,25 +66,35 @@ export function FindingCard({
           </section>
         ) : <p className="no-evidence">No source evidence was stored for this finding.</p>}
 
-        {finding.suggestions.filter((suggestion) => suggestion.publication_status === "published").map((suggestion) => (
-          <section className="suggestion-panel" key={suggestion.id} aria-label="Published verified suggestion">
-            <div className="suggestion-copy">
-              <div className="suggestion-title"><StatusBadge value="published" /><strong>Verified suggestion published</strong></div>
-              <p><span>{suggestion.document_path}</span>:{suggestion.document_line} · head {suggestion.head_sha.slice(0, 8)}</p>
-              <small>The API stores the suggestion’s publication identity, not its proposed diff.</small>
-            </div>
-            <div className="feedback-actions" aria-label="Suggestion feedback">
-              <Button variant="primary" disabled={pending} onClick={() => onFeedback("suggestions", suggestion.id, "fix_accepted")}>Accept</Button>
-              <Button disabled={pending} onClick={() => onFeedback("suggestions", suggestion.id, "fix_rejected")}>Reject</Button>
-            </div>
-            <FeedbackMessage success={feedbackSuccess} error={feedbackError} />
-          </section>
-        ))}
+        {finding.suggestions.filter((suggestion) => suggestion.publication_status === "published").map((suggestion) => {
+          const decisions = feedbackHistory.filter((event) => event.suggestion_id === suggestion.id &&
+            (event.category === "fix_accepted" || event.category === "fix_rejected"));
+          const currentDecision = decisions.at(-1)?.category;
+          return (
+            <section className="suggestion-panel" key={suggestion.id} aria-label="Published verified suggestion">
+              <div className="suggestion-copy">
+                <div className="suggestion-title"><StatusBadge value="published" /><strong>Verified suggestion published</strong></div>
+                <p><span>{suggestion.document_path}</span>:{suggestion.document_line} · head {suggestion.head_sha.slice(0, 8)}</p>
+                {currentDecision && <p className="current-feedback" role="status">Current decision: {currentDecision.replaceAll("_", " ")}</p>}
+                <small>The API stores the suggestion’s publication identity, not its proposed diff.</small>
+              </div>
+              <div className="feedback-actions" aria-label="Suggestion feedback">
+                <Button variant="primary" disabled={pending || currentDecision === "fix_accepted"} onClick={() => onFeedback("suggestions", suggestion.id, "fix_accepted")}>
+                  {currentDecision === "fix_accepted" ? "Accepted" : "Accept"}
+                </Button>
+                <Button disabled={pending || currentDecision === "fix_rejected"} onClick={() => onFeedback("suggestions", suggestion.id, "fix_rejected")}>
+                  {currentDecision === "fix_rejected" ? "Rejected" : "Reject"}
+                </Button>
+              </div>
+              <FeedbackMessage success={feedbackSuccess} error={feedbackError} />
+            </section>
+          );
+        })}
 
         {!finding.ignored && (
           <div className="finding-actions">
-            <Button variant="quiet" className="false-positive-action" disabled={pending} onClick={() => onFeedback("findings", finding.id, "false_positive")}>
-              Report false positive
+            <Button variant="quiet" className="false-positive-action" disabled={pending || feedbackHistory.some((event) => event.category === "false_positive")} onClick={() => onFeedback("findings", finding.id, "false_positive")}>
+              {feedbackHistory.some((event) => event.category === "false_positive") ? "False positive reported" : "Report false positive"}
             </Button>
             {finding.suggestions.every((suggestion) => suggestion.publication_status !== "published") &&
               <FeedbackMessage success={feedbackSuccess} error={feedbackError} />}

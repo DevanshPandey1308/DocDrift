@@ -11,14 +11,14 @@ export const handlers = [
   http.get(`${API}/repositories/:repository_id/runs`, () => HttpResponse.json([run])),
   http.get(`${API}/runs/:run_id`, () => HttpResponse.json(detail)),
   http.get(`${API}/runs/:run_id/feedback`, () => HttpResponse.json({ items: [], limit: 100, offset: 0 })),
-  http.get(`${API}/repositories/:repository_id/feedback/metrics`, () => HttpResponse.json({ accepted_fixes: 1, rejected_fixes: 1, false_positives: 0, numerator: 1, denominator: 2, acceptance_rate: 0.5 })),
+  http.get(`${API}/repositories/:repository_id/feedback/metrics`, () => HttpResponse.json({ accepted_fixes: 1, rejected_fixes: 1, false_positives: 0, pending_suggestions: 2, numerator: 1, denominator: 2, acceptance_rate: 0.5 })),
   http.post(`${API}/suggestions/:suggestion_id/feedback`, async ({ request }) => {
     const body = await request.json() as { category: string };
-    return HttpResponse.json({ id: 4, finding_id: 92, run_id: 31, repository_id: 12, category: body.category, reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" });
+    return HttpResponse.json({ id: 4, finding_id: 92, run_id: 31, repository_id: 12, suggestion_id: Number(new URL(request.url).pathname.split("/").at(-2)), category: body.category, reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" });
   }),
   http.post(`${API}/findings/:finding_id/feedback`, async ({ request }) => {
     const body = await request.json() as { category: string };
-    return HttpResponse.json({ id: 5, finding_id: 92, run_id: 31, repository_id: 12, category: body.category, reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" });
+    return HttpResponse.json({ id: 5, finding_id: 92, run_id: 31, repository_id: 12, suggestion_id: null, category: body.category, reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" });
   }),
   http.post(`${API}/auth/logout`, () => new HttpResponse(null, { status: 204 })),
 ];

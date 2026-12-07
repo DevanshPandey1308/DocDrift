@@ -290,6 +290,8 @@ export interface components {
             run_id: number;
             /** Repository Id */
             repository_id: number;
+            /** Suggestion Id */
+            suggestion_id: number | null;
             /** Category */
             category: string;
             /** Reason */
@@ -360,6 +362,8 @@ export interface components {
             rejected_fixes: number;
             /** False Positives */
             false_positives: number;
+            /** Pending Suggestions */
+            pending_suggestions: number;
             /** Numerator */
             numerator: number;
             /** Denominator */

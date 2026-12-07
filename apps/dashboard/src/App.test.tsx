@@ -51,12 +51,12 @@ describe("dashboard", () => {
 
   it("shows persisted feedback again after the run screen is refreshed", async () => {
     document.cookie = "docdrift_csrf=test-token; path=/";
-    const events: Array<{ id: number; finding_id: number; run_id: number; repository_id: number; category: string; reason: string | null; actor_github_user_id: number; created_at: string }> = [];
+    const events: Array<{ id: number; finding_id: number; run_id: number; repository_id: number; suggestion_id: number | null; category: string; reason: string | null; actor_github_user_id: number; created_at: string }> = [];
     server.use(
       http.get(`${API}/runs/:run_id/feedback`, () => HttpResponse.json({ items: events, limit: 100, offset: 0 })),
       http.post(`${API}/suggestions/:suggestion_id/feedback`, async ({ request }) => {
         const body = await request.json() as { category: string };
-        const event = { id: 19, finding_id: 92, run_id: 31, repository_id: 12, category: body.category, reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" };
+        const event = { id: 19, finding_id: 92, run_id: 31, repository_id: 12, suggestion_id: 7, category: body.category, reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" };
         events.push(event);
         return HttpResponse.json(event);
       }),
@@ -70,6 +70,8 @@ describe("dashboard", () => {
     mount("/runs/31");
     const history = await screen.findByRole("region", { name: "Recorded maintainer feedback" });
     expect(within(history).getByText(/fix accepted/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accepted" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
   });
 
   it("reuses the same idempotency key when the maintainer retries a failed feedback request", async () => {
@@ -81,7 +83,7 @@ describe("dashboard", () => {
       keys.push(body.idempotency_key);
       attempts += 1;
       if (attempts === 1) return HttpResponse.json({ detail: "Temporary failure" }, { status: 503 });
-      return HttpResponse.json({ id: 4, finding_id: 92, run_id: 31, repository_id: 12, category: "fix_accepted", reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" });
+      return HttpResponse.json({ id: 4, finding_id: 92, run_id: 31, repository_id: 12, suggestion_id: 7, category: "fix_accepted", reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" });
     }));
     const user = userEvent.setup(); mount("/runs/31");
     await user.click(await screen.findByRole("button", { name: "Accept" }));
@@ -94,11 +96,30 @@ describe("dashboard", () => {
 
   it("submits rejection and false-positive feedback through their eligible controls", async () => {
     document.cookie = "docdrift_csrf=test-token; path=/";
+    const events: Array<{ id: number; finding_id: number; run_id: number; repository_id: number; suggestion_id: number | null; category: string; reason: string | null; actor_github_user_id: number; created_at: string }> = [];
+    server.use(
+      http.get(`${API}/runs/:run_id/feedback`, () => HttpResponse.json({ items: events, limit: 100, offset: 0 })),
+      http.post(`${API}/suggestions/:suggestion_id/feedback`, async ({ request, params }) => {
+        const body = await request.json() as { category: string };
+        const event = { id: 21, finding_id: 92, run_id: 31, repository_id: 12, suggestion_id: Number(params.suggestion_id), category: body.category, reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:05:00Z" };
+        events.push(event);
+        return HttpResponse.json(event);
+      }),
+      http.post(`${API}/findings/:finding_id/feedback`, async ({ request }) => {
+        const body = await request.json() as { category: string };
+        const event = { id: 22, finding_id: 92, run_id: 31, repository_id: 12, suggestion_id: null, category: body.category, reason: null, actor_github_user_id: 123, created_at: "2026-10-19T10:06:00Z" };
+        events.push(event);
+        return HttpResponse.json(event);
+      }),
+    );
     const user = userEvent.setup(); mount("/runs/31");
     await user.click(await screen.findByRole("button", { name: "Reject" }));
     expect(await screen.findByText("Feedback recorded: fix rejected.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Rejected" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: /report false positive/i }));
     expect(await screen.findByText("Feedback recorded: false positive.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "False positive reported" })).toBeDisabled();
   });
 
   it("renders an empty repository state", async () => {
@@ -156,7 +177,7 @@ describe("dashboard", () => {
   });
 
   it("handles null acceptance rate as no outcomes", async () => {
-    server.use(http.get(`${API}/repositories/:repository_id/feedback/metrics`, () => HttpResponse.json({ accepted_fixes: 0, rejected_fixes: 0, false_positives: 1, numerator: 0, denominator: 0, acceptance_rate: null })));
+    server.use(http.get(`${API}/repositories/:repository_id/feedback/metrics`, () => HttpResponse.json({ accepted_fixes: 0, rejected_fixes: 0, false_positives: 1, pending_suggestions: 1, numerator: 0, denominator: 0, acceptance_rate: null })));
     mount("/runs/31");
     expect(await screen.findByText("Acceptance rate")).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText("—").length).toBeGreaterThan(0));

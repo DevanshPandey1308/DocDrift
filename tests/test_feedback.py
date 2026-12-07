@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import UTC, datetime, timedelta
 from typing import Self
 from unittest.mock import AsyncMock
 
@@ -47,20 +48,62 @@ class _Session:
         return [self._event] if self._event is not None else []
 
 
-class FeedbackMetricsTests(unittest.TestCase):
-    def test_acceptance_rate_excludes_false_positives_and_unknown_outcomes(self) -> None:
-        metrics = calculate_acceptance_metrics(
-            ["fix_accepted", "fix_rejected", "fix_accepted", "false_positive", "unknown"]
-        )
-        self.assertEqual(metrics.accepted_fixes, 2)
-        self.assertEqual(metrics.rejected_fixes, 1)
-        self.assertEqual(metrics.false_positives, 1)
-        self.assertAlmostEqual(metrics.acceptance_rate or 0, 2 / 3)
+def _event(event_id: int, suggestion_id: int | None, category: str, *, finding_id: int = 1) -> FeedbackEvent:
+    return FeedbackEvent(
+        id=event_id,
+        finding_id=finding_id,
+        run_id=event_id,
+        repository_id=1,
+        suggestion_id=suggestion_id,
+        category=category,  # type: ignore[arg-type]
+        source="test",
+        source_event_id=f"event-{event_id}",
+        created_at=datetime(2026, 12, 7, tzinfo=UTC) + timedelta(seconds=event_id),
+    )
 
-    def test_zero_fix_outcomes_has_unknown_rate(self) -> None:
-        metrics = calculate_acceptance_metrics(["false_positive", "unknown"])
-        self.assertEqual(metrics.accepted_fixes, 0)
-        self.assertEqual(metrics.rejected_fixes, 0)
+
+class FeedbackMetricsTests(unittest.TestCase):
+    def test_one_accepted_suggestion_and_pending_are_separate(self) -> None:
+        metrics = calculate_acceptance_metrics([_event(1, 101, "fix_accepted")], pending_suggestions=2)
+        self.assertEqual((metrics.accepted_fixes, metrics.rejected_fixes), (1, 0))
+        self.assertEqual(metrics.pending_suggestions, 2)
+        self.assertEqual(metrics.acceptance_rate, 1.0)
+
+    def test_repeated_acceptance_of_same_suggestion_counts_once(self) -> None:
+        metrics = calculate_acceptance_metrics([
+            _event(1, 101, "fix_accepted"), _event(2, 101, "fix_accepted"),
+        ])
+        self.assertEqual(metrics.accepted_fixes, 1)
+        self.assertEqual(metrics.acceptance_rate, 1.0)
+
+    def test_latest_decision_wins_for_both_transition_directions(self) -> None:
+        accepted_then_rejected = calculate_acceptance_metrics([
+            _event(1, 101, "fix_accepted"), _event(2, 101, "fix_rejected"),
+        ])
+        rejected_then_accepted = calculate_acceptance_metrics([
+            _event(1, 102, "fix_rejected"), _event(2, 102, "fix_accepted"),
+        ])
+        self.assertEqual((accepted_then_rejected.accepted_fixes, accepted_then_rejected.rejected_fixes), (0, 1))
+        self.assertEqual((rejected_then_accepted.accepted_fixes, rejected_then_accepted.rejected_fixes), (1, 0))
+
+    def test_unique_suggestions_and_false_positive_findings_are_counted_once(self) -> None:
+        metrics = calculate_acceptance_metrics([
+            _event(1, 101, "fix_accepted", finding_id=1),
+            _event(2, 102, "fix_rejected", finding_id=2),
+            _event(3, None, "false_positive", finding_id=2),
+            _event(4, None, "false_positive", finding_id=2),
+        ])
+        self.assertEqual((metrics.accepted_fixes, metrics.rejected_fixes), (1, 1))
+        self.assertEqual(metrics.false_positives, 1)
+        self.assertEqual(metrics.acceptance_rate, 0.5)
+
+    def test_false_positive_and_pending_only_has_unknown_rate(self) -> None:
+        metrics = calculate_acceptance_metrics([
+            _event(1, None, "false_positive"),
+            _event(2, None, "unknown"),
+        ], pending_suggestions=1)
+        self.assertEqual(metrics.false_positives, 1)
+        self.assertEqual(metrics.pending_suggestions, 1)
         self.assertIsNone(metrics.acceptance_rate)
 
     def test_dashboard_routes_exist_and_require_auth_dependencies(self) -> None:
@@ -125,6 +168,7 @@ class FeedbackPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 finding_id=5,
                 run_id=6,
                 repository_id=7,
+                suggestion_id=21,
                 category=FeedbackCategory.FIX_ACCEPTED,
                 source="explicit_api",
                 source_event_id="event-1",
@@ -136,16 +180,18 @@ class FeedbackPersistenceTests(unittest.IsolatedAsyncioTestCase):
             finding_id=5,
             run_id=6,
             repository_id=7,
+            suggestion_id=21,
             category=FeedbackCategory.FIX_ACCEPTED,
             source="explicit_api",
             source_event_id="event-1",
         )
-        session = _Session([5, 12], event)
+        session = _Session([5, 21, 12], event)
         result = await record_feedback(
             lambda: session,  # type: ignore[arg-type]
             finding_id=5,
             run_id=6,
             repository_id=7,
+            suggestion_id=21,
             category=FeedbackCategory.FIX_ACCEPTED,
             source="explicit_api",
             source_event_id="event-1",
@@ -159,16 +205,18 @@ class FeedbackPersistenceTests(unittest.IsolatedAsyncioTestCase):
             finding_id=5,
             run_id=6,
             repository_id=7,
+            suggestion_id=21,
             category=FeedbackCategory.FIX_REJECTED,
             source="explicit_api",
             source_event_id="event-1",
         )
-        session = _Session([5, None, event])
+        session = _Session([5, 21, None, event])
         result = await record_feedback(
             lambda: session,  # type: ignore[arg-type]
             finding_id=5,
             run_id=6,
             repository_id=7,
+            suggestion_id=21,
             category=FeedbackCategory.FIX_REJECTED,
             source="explicit_api",
             source_event_id="event-1",
@@ -182,6 +230,7 @@ class FeedbackPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 finding_id=5,
                 run_id=6,
                 repository_id=7,
+                suggestion_id=21,
                 category=FeedbackCategory.FIX_ACCEPTED,
                 source="",
                 source_event_id="event-1",
@@ -193,6 +242,7 @@ class FeedbackPersistenceTests(unittest.IsolatedAsyncioTestCase):
             finding_id=5,
             run_id=6,
             repository_id=7,
+            suggestion_id=None,
             category=FeedbackCategory.FALSE_POSITIVE,
             source="explicit_api",
             source_event_id="event-2",

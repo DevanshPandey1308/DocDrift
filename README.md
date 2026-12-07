@@ -226,9 +226,10 @@ Future milestones may add broader checker coverage, changed-symbol selection usi
 
 ### Feedback capture status
 
-Migrations `0008_feedback_events` and `0009_dashboard_auth_suggestions` store explicit `fix_accepted`, `fix_rejected`, and
-`false_positive` events with finding/run/repository integrity constraints and idempotency
-keys, GitHub OAuth sessions, and exact successfully published suggestion identities. Apply them to a dedicated DocDrift database with
+Migrations `0008_feedback_events` through `0010_suggestion_outcome_identity` store explicit
+`fix_accepted`, `fix_rejected`, and `false_positive` events with finding/run/repository
+integrity constraints, idempotency keys, GitHub OAuth sessions, exact successfully published
+suggestion identities, and exact suggestion association for feedback decisions. Apply them to a dedicated DocDrift database with
 `.\.venv\Scripts\alembic.exe -c .\apps\api\alembic.ini upgrade head`. Internal persistence
 and retrieval routes are available after GitHub OAuth sign-in: `GET /auth/github/login`,
 `GET /auth/session`, `GET /repositories`, `GET /repositories/{id}/runs`, `GET /runs/{id}`,
@@ -248,9 +249,11 @@ Configure `DOCDRIFT_GITHUB_APP_ID` and `DOCDRIFT_GITHUB_APP_PRIVATE_KEY` in the 
 as well as the worker environment. This reuses the existing schema and requires no migration.
 Synchronization failures return an error and do not display a connected/success state; retrying
 the request is safe. The sync endpoint requires the existing session and CSRF token. GitHub events still do not reliably prove
-per-suggestion acceptance. Acceptance rate is accepted fixes / (accepted + rejected fixes);
-false-positive and unknown outcomes are excluded, and a repository with no such outcomes has
-an unknown (`null`) rate. See
+per-suggestion acceptance. Acceptance rate uses each suggestion's latest decision: accepted / (accepted + rejected).
+Repeated decisions do not increase unique-suggestion counts, while later choices update the
+current outcome and remain in append-only history. Pending suggestions are excluded; false
+positives count once per finding and do not affect the rate. A repository with no decided
+suggestions has an unknown (`null`) rate. See
 [`docs/architecture.md`](docs/architecture.md#explicit-feedback-persistence) for the trust
 boundaries and dashboard prerequisites.
 

@@ -29,6 +29,7 @@ export function Overview() {
   const accepted = entries.reduce((total, item) => total + item.metrics.accepted_fixes, 0);
   const rejected = entries.reduce((total, item) => total + item.metrics.rejected_fixes, 0);
   const falsePositives = entries.reduce((total, item) => total + item.metrics.false_positives, 0);
+  const pendingSuggestions = entries.reduce((total, item) => total + item.metrics.pending_suggestions, 0);
   const outcomeCount = accepted + rejected;
   const acceptanceRate = outcomeCount ? `${Math.round((accepted / outcomeCount) * 100)}%` : "—";
 
@@ -44,6 +45,7 @@ export function Overview() {
         { label: "Accepted", value: accepted },
         { label: "Rejected", value: rejected },
         { label: "False positives", value: falsePositives },
+        { label: "Pending suggestions", value: pendingSuggestions },
         { label: "Rate denominator", value: outcomeCount },
       ]} />
 

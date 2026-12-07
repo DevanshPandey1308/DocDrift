@@ -30,10 +30,10 @@ const RunDetailSchema = RunSchema.extend({
       document_line: z.number(), head_sha: z.string(), published_at: z.string().nullable() })),
   })),
 });
-const MetricsSchema = z.object({ accepted_fixes: z.number(), rejected_fixes: z.number(), false_positives: z.number(),
+const MetricsSchema = z.object({ accepted_fixes: z.number(), rejected_fixes: z.number(), false_positives: z.number(), pending_suggestions: z.number(),
   numerator: z.number(), denominator: z.number(), acceptance_rate: z.number().nullable() });
 const FeedbackSchema = z.object({ id: z.number(), finding_id: z.number(), run_id: z.number(), repository_id: z.number(),
-  category: z.string(), reason: z.string().nullable(), actor_github_user_id: z.number().nullable(), created_at: z.string() });
+  suggestion_id: z.number().nullable(), category: z.string(), reason: z.string().nullable(), actor_github_user_id: z.number().nullable(), created_at: z.string() });
 const FeedbackPageSchema = z.object({ items: z.array(FeedbackSchema), limit: z.number(), offset: z.number() });
 
 export type Repository = z.infer<typeof RepositorySchema>;

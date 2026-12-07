@@ -213,6 +213,12 @@ class FeedbackEvent(Base):
             name="fk_feedback_run_repository",
             ondelete="CASCADE",
         ),
+        ForeignKeyConstraint(
+            ["suggestion_id", "finding_id", "run_id", "repository_id"],
+            ["published_suggestions.id", "published_suggestions.finding_id", "published_suggestions.run_id", "published_suggestions.repository_id"],
+            name="fk_feedback_suggestion_identity",
+            ondelete="CASCADE",
+        ),
         UniqueConstraint("source", "source_event_id", name="uq_feedback_source_event"),
     )
 
@@ -220,6 +226,7 @@ class FeedbackEvent(Base):
     finding_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     run_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     repository_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    suggestion_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     category: Mapped[FeedbackCategory] = mapped_column(
         Enum(
             FeedbackCategory,
@@ -272,6 +279,7 @@ class PublishedSuggestion(Base):
             ondelete="CASCADE",
         ),
         UniqueConstraint("run_id", "finding_id", "change_fingerprint", name="uq_suggestion_identity"),
+        UniqueConstraint("id", "finding_id", "run_id", "repository_id", name="uq_suggestion_feedback_identity"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

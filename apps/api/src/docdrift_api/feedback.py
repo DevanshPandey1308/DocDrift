@@ -7,12 +7,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from .models import AnalysisFinding, FeedbackCategory, FeedbackEvent, Run
+from .models import AnalysisFinding, FeedbackCategory, FeedbackEvent, PublishedSuggestion, Run
 
 
 class FeedbackTargetNotFound(LookupError):
@@ -28,28 +29,35 @@ class AcceptanceMetrics:
     accepted_fixes: int
     rejected_fixes: int
     false_positives: int
+    pending_suggestions: int
     acceptance_rate: float | None
 
 
-def calculate_acceptance_metrics(categories: Iterable[FeedbackCategory | str]) -> AcceptanceMetrics:
-    """Calculate accepted / (accepted + rejected); other or unknown categories are excluded."""
-    accepted = 0
-    rejected = 0
-    false_positives = 0
-    for value in categories:
+def calculate_acceptance_metrics(
+    events: Iterable[FeedbackEvent], *, pending_suggestions: int = 0
+) -> AcceptanceMetrics:
+    """Count each suggestion's latest decision; count false-positive findings once."""
+    latest_by_suggestion: dict[int, tuple[datetime, int, FeedbackCategory]] = {}
+    false_positive_findings: set[int] = set()
+    for event in events:
         try:
-            category = FeedbackCategory(value)
+            category = FeedbackCategory(event.category)
         except (TypeError, ValueError):
             continue
-        if category is FeedbackCategory.FIX_ACCEPTED:
-            accepted += 1
-        elif category is FeedbackCategory.FIX_REJECTED:
-            rejected += 1
-        elif category is FeedbackCategory.FALSE_POSITIVE:
-            false_positives += 1
+        if category is FeedbackCategory.FALSE_POSITIVE:
+            false_positive_findings.add(event.finding_id)
+        elif category in (FeedbackCategory.FIX_ACCEPTED, FeedbackCategory.FIX_REJECTED):
+            if event.suggestion_id is None:
+                continue
+            timestamp = event.created_at or datetime.min
+            current = latest_by_suggestion.get(event.suggestion_id)
+            if current is None or (timestamp, event.id) > (current[0], current[1]):
+                latest_by_suggestion[event.suggestion_id] = (timestamp, event.id, category)
+    accepted = sum(category is FeedbackCategory.FIX_ACCEPTED for _, _, category in latest_by_suggestion.values())
+    rejected = sum(category is FeedbackCategory.FIX_REJECTED for _, _, category in latest_by_suggestion.values())
     denominator = accepted + rejected
     rate = accepted / denominator if denominator else None
-    return AcceptanceMetrics(accepted, rejected, false_positives, rate)
+    return AcceptanceMetrics(accepted, rejected, len(false_positive_findings), pending_suggestions, rate)
 
 
 async def record_feedback(
@@ -58,6 +66,7 @@ async def record_feedback(
     finding_id: int,
     run_id: int,
     repository_id: int,
+    suggestion_id: int | None,
     category: FeedbackCategory,
     source: str,
     source_event_id: str,
@@ -69,6 +78,8 @@ async def record_feedback(
         category = FeedbackCategory(category)
     except (TypeError, ValueError) as error:
         raise ValueError("Feedback category is not supported.") from error
+    if (category in (FeedbackCategory.FIX_ACCEPTED, FeedbackCategory.FIX_REJECTED)) != (suggestion_id is not None):
+        raise ValueError("Accepted/rejected outcomes require a published suggestion identity.")
     if (
         not source
         or not source.strip()
@@ -96,12 +107,26 @@ async def record_feedback(
         if target_id is None:
             raise FeedbackTargetNotFound("Finding does not belong to the supplied run and repository.")
 
+        if suggestion_id is not None:
+            suggestion_target = await session.scalar(
+                select(PublishedSuggestion.id).where(
+                    PublishedSuggestion.id == suggestion_id,
+                    PublishedSuggestion.finding_id == finding_id,
+                    PublishedSuggestion.run_id == run_id,
+                    PublishedSuggestion.repository_id == repository_id,
+                    PublishedSuggestion.publication_status == "published",
+                )
+            )
+            if suggestion_target is None:
+                raise FeedbackTargetNotFound("Suggestion does not belong to the supplied finding, run, and repository.")
+
         inserted_id = await session.scalar(
             insert(FeedbackEvent)
             .values(
                 finding_id=finding_id,
                 run_id=run_id,
                 repository_id=repository_id,
+                suggestion_id=suggestion_id,
                 category=category,
                 source=source,
                 source_event_id=source_event_id,
@@ -124,6 +149,7 @@ async def record_feedback(
                 existing.finding_id != finding_id
                 or existing.run_id != run_id
                 or existing.repository_id != repository_id
+                or existing.suggestion_id != suggestion_id
                 or existing.category != category
                 or existing.reason != reason
                 or existing.actor_github_user_id != actor_github_user_id
@@ -185,4 +211,17 @@ async def get_run_acceptance_metrics(
 ) -> AcceptanceMetrics:
     """Return explicit feedback metrics for an authorized run/repository tuple."""
     events = await list_feedback_for_run(session, run_id=run_id, repository_id=repository_id)
-    return calculate_acceptance_metrics(event.category for event in events)
+    pending = await session.scalar(
+        select(func.count(PublishedSuggestion.id)).where(
+            PublishedSuggestion.repository_id == repository_id,
+            PublishedSuggestion.run_id == run_id,
+            PublishedSuggestion.publication_status == "published",
+            ~select(FeedbackEvent.id)
+            .where(
+                FeedbackEvent.suggestion_id == PublishedSuggestion.id,
+                FeedbackEvent.category.in_((FeedbackCategory.FIX_ACCEPTED, FeedbackCategory.FIX_REJECTED)),
+            )
+            .exists(),
+        )
+    )
+    return calculate_acceptance_metrics(events, pending_suggestions=int(pending or 0))

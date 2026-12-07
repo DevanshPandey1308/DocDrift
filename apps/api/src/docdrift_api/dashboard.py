@@ -56,6 +56,7 @@ class FeedbackResponse(BaseModel):
     finding_id: int
     run_id: int
     repository_id: int
+    suggestion_id: int | None
     category: str
     reason: str | None
     actor_github_user_id: int | None
@@ -72,6 +73,7 @@ class MetricsResponse(BaseModel):
     accepted_fixes: int
     rejected_fixes: int
     false_positives: int
+    pending_suggestions: int
     numerator: int
     denominator: int
     acceptance_rate: float | None
@@ -610,7 +612,8 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
         try:
             event = await record_feedback(
                 factory, finding_id=suggestion.finding_id, run_id=suggestion.run_id,
-                repository_id=suggestion.repository_id, category=FeedbackCategory(body.category),
+                repository_id=suggestion.repository_id, suggestion_id=suggestion.id,
+                category=FeedbackCategory(body.category),
                 source="dashboard", source_event_id=f"{session_record.github_user_id}:{body.idempotency_key}",
                 reason=body.reason, actor_github_user_id=session_record.github_user_id,
             )
@@ -637,7 +640,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
         try:
             event = await record_feedback(
                 factory, finding_id=finding_id, run_id=run.id, repository_id=repository_id,
-                category=FeedbackCategory.FALSE_POSITIVE, source="dashboard",
+                suggestion_id=None, category=FeedbackCategory.FALSE_POSITIVE, source="dashboard",
                 source_event_id=f"{session_record.github_user_id}:{body.idempotency_key}",
                 reason=body.reason, actor_github_user_id=session_record.github_user_id,
             )
@@ -695,15 +698,45 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
         await _authorized_repository(request, repository_id, token)
         factory = request.app.state.session_factory
         async with factory() as session:
-            accepted = int(await session.scalar(select(func.count()).select_from(FeedbackEvent).where(
-                FeedbackEvent.repository_id == repository_id, FeedbackEvent.category == FeedbackCategory.FIX_ACCEPTED)) or 0)
-            rejected = int(await session.scalar(select(func.count()).select_from(FeedbackEvent).where(
-                FeedbackEvent.repository_id == repository_id, FeedbackEvent.category == FeedbackCategory.FIX_REJECTED)) or 0)
-            false_positives = int(await session.scalar(select(func.count()).select_from(FeedbackEvent).where(
-                FeedbackEvent.repository_id == repository_id, FeedbackEvent.category == FeedbackCategory.FALSE_POSITIVE)) or 0)
+            latest_decisions = select(
+                FeedbackEvent.category.label("category"),
+                func.row_number().over(
+                    partition_by=FeedbackEvent.suggestion_id,
+                    order_by=(FeedbackEvent.created_at.desc(), FeedbackEvent.id.desc()),
+                ).label("decision_rank"),
+            ).where(
+                FeedbackEvent.repository_id == repository_id,
+                FeedbackEvent.suggestion_id.is_not(None),
+                FeedbackEvent.category.in_((FeedbackCategory.FIX_ACCEPTED, FeedbackCategory.FIX_REJECTED)),
+            ).subquery()
+            decisions = await session.execute(
+                select(latest_decisions.c.category, func.count())
+                .where(latest_decisions.c.decision_rank == 1)
+                .group_by(latest_decisions.c.category)
+            )
+            counts = {category: int(count) for category, count in decisions}
+            accepted = counts.get(FeedbackCategory.FIX_ACCEPTED, 0)
+            rejected = counts.get(FeedbackCategory.FIX_REJECTED, 0)
+            false_positives = int(await session.scalar(
+                select(func.count(func.distinct(FeedbackEvent.finding_id))).where(
+                    FeedbackEvent.repository_id == repository_id,
+                    FeedbackEvent.category == FeedbackCategory.FALSE_POSITIVE,
+                )
+            ) or 0)
+            pending_suggestions = int(await session.scalar(
+                select(func.count(PublishedSuggestion.id)).where(
+                    PublishedSuggestion.repository_id == repository_id,
+                    PublishedSuggestion.publication_status == "published",
+                    ~select(FeedbackEvent.id).where(
+                        FeedbackEvent.suggestion_id == PublishedSuggestion.id,
+                        FeedbackEvent.category.in_((FeedbackCategory.FIX_ACCEPTED, FeedbackCategory.FIX_REJECTED)),
+                    ).exists(),
+                )
+            ) or 0)
         denominator = accepted + rejected
         return MetricsResponse(accepted_fixes=accepted, rejected_fixes=rejected,
-                               false_positives=false_positives, numerator=accepted,
+                               false_positives=false_positives, pending_suggestions=pending_suggestions,
+                               numerator=accepted,
                                denominator=denominator,
                                acceptance_rate=accepted / denominator if denominator else None)
 

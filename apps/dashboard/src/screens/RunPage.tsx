@@ -62,6 +62,7 @@ export function RunPage() {
         { label: "Accepted", value: metrics.data.accepted_fixes },
         { label: "Rejected", value: metrics.data.rejected_fixes },
         { label: "False positives", value: metrics.data.false_positives },
+        { label: "Pending suggestions", value: metrics.data.pending_suggestions },
         { label: "Numerator / denominator", value: `${metrics.data.numerator} / ${metrics.data.denominator}` },
       ]} />}
 

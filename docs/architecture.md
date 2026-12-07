@@ -108,12 +108,18 @@ run, and repository IDs; composite foreign keys ensure those records describe on
 ownership chain. A unique `(source, source_event_id)` key makes a repeated logical submission
 idempotent. A later choice is recorded as a new event rather than overwriting history.
 `docdrift_api.feedback` contains persistence, retrieval, and metrics primitives used by the
-authenticated API. Its acceptance rate is accepted fixes divided by accepted plus
-rejected fixes. False-positive reports and unknown categories are excluded; if there are no
-accepted or rejected fix outcomes, the rate is `null` (unknown), not zero.
+authenticated API. Fix decisions retain the exact published suggestion identity. The metric
+uses each suggestion's latest accepted/rejected decision, so repeated acceptance does not
+inflate counts and a later rejection or acceptance changes the current outcome while preserving
+the event history. Suggestions without a decision remain pending and are excluded from the
+acceptance denominator. False-positive reports are counted once per finding and excluded from
+that denominator. With no decided suggestions, the rate is `null` (unknown), not zero.
 
 Migration `0009_dashboard_auth_suggestions` adds server-side GitHub OAuth sessions and
-published-suggestion identities. OAuth state is time-limited and HMAC-protected; the session
+published-suggestion identities. Migration `0010_suggestion_outcome_identity` records the
+exact suggestion on accepted/rejected feedback. It backfills old decisions only when exactly
+one suggestion matches that event's finding and run; ambiguous historical events remain in the
+audit log but are excluded from suggestion outcome metrics. OAuth state is time-limited and HMAC-protected; the session
 cookie contains a random opaque token whose hash is stored in PostgreSQL. The GitHub OAuth
 access token is encrypted at rest using `DOCDRIFT_SESSION_ENCRYPTION_KEY`. Mutating routes
 require a double-submit CSRF token checked against the stored session hash. Every private
@@ -146,10 +152,13 @@ identity. Candidate proposals and failed/stale publication attempts do not creat
 feedback records. The dashboard routes are `POST /suggestions/{id}/feedback` for accepted or
 rejected outcomes, `POST /findings/{id}/feedback` for false-positive reports, `GET
 /runs/{id}/feedback`, `GET /findings/{id}/feedback`, and
-`GET /repositories/{id}/feedback/metrics`. The metrics response gives numerator, denominator,
-and `acceptance_rate = accepted / (accepted + rejected)`; false positives and unknown outcomes
-are excluded, and zero outcomes return `null`. Feedback is append-only and idempotent by
+`GET /repositories/{id}/feedback/metrics`. The metrics response gives accepted, rejected,
+false-positive, pending, numerator, denominator, and a rate of currently accepted suggestions
+divided by currently decided suggestions. False positives and unknown outcomes are excluded,
+and zero decided suggestions return `null`. Feedback is append-only and idempotent by
 authenticated actor plus caller idempotency key. GitHub merge/close and review-comment events
-are not treated as proof of per-suggestion acceptance.
+are not treated as proof of per-suggestion acceptance. The dashboard loads persisted feedback
+history after refresh and disables the action matching the current decision while leaving the
+opposite accepted/rejected choice available as an explicit transition.
 
 `<!-- docdrift-ignore -->` is a standalone, single-line exclusion marker. It applies only to claims extracted from the next physical Markdown line in the same file. It cannot cross blank lines or affect another document. The marker is recorded as the persisted ignore reason; ordinary HTML comments are unchanged. Repository-level claim-ID and document exclusions take precedence over marker reasons.
