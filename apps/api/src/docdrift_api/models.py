@@ -94,6 +94,24 @@ class Repository(TimestampMixin, Base):
     runs: Mapped[list[Run]] = relationship(back_populates="repository")
 
 
+class RepositoryConnection(Base):
+    """A GitHub user's explicit choice to monitor one authorized repository."""
+
+    __tablename__ = "repository_connections"
+    __table_args__ = (
+        UniqueConstraint("github_user_id", "repository_id", name="uq_repository_connection_user_repo"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    github_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    repository_id: Mapped[int] = mapped_column(
+        ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class Run(TimestampMixin, Base):
     __tablename__ = "runs"
     __table_args__ = (

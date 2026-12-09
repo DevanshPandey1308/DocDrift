@@ -45,7 +45,7 @@ export function Overview({
     <>
       <Header />
       <section className="metric-grid" aria-label="Workspace summary">
-        <MetricCard label="Authorized repositories" value={repositories.data.length} detail="Accessible through GitHub" />
+        <MetricCard label="Connected repositories" value={repositories.data.length} detail="Selected for DocDrift monitoring" />
         <MetricCard label="Recent pull request runs" value={runs.length} detail="Most recent runs returned by the API" />
         <MetricCard label="Fix acceptance" value={acceptanceRate} detail={outcomeCount ? `${accepted} accepted of ${outcomeCount} outcomes` : "No accepted or rejected feedback yet"} />
       </section>
@@ -80,13 +80,11 @@ export function Overview({
                 </div>
               )}
               <EmptyState
-                title="No authorized repositories"
-                description="Sign-in and App access are separate. Connect the DocDrift GitHub App and choose all or selected repositories."
-                action={installationUrl
-                  ? <a className="button button-primary repository-connect-button" href={installationUrl}>Connect repositories on GitHub</a>
-                  : <span className="repository-config-note">GitHub App installation link is not configured.</span>}
+                title="Connect your first repository to start monitoring documentation drift."
+                description="Choose a repository available to both your GitHub account and the DocDrift App. DocDrift analyzes supported pull request events; connecting does not start an immediate full scan."
+                action={<Link className="button button-primary repository-connect-button" to="/repositories">Choose repositories</Link>}
               />
-              <p className="overview-onboarding-manage"><Link className="inline-link" to="/repositories">Manage repositories and sync →</Link></p>
+              {installationUrl && <p className="overview-onboarding-manage"><a className="inline-link" href={installationUrl}>Install or manage GitHub App access →</a></p>}
             </>
           )}
         </section>

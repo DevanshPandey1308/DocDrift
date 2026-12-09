@@ -16,13 +16,17 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .config import Settings
 from .feedback import FeedbackIdempotencyConflict, record_feedback
-from .github_installations import GitHubInstallationClient, GitHubInstallationSyncError
+from .github_installations import (
+    GitHubInstallationClient,
+    GitHubInstallationSyncError,
+    GitHubRepository,
+)
 from .models import (
     AnalysisFinding,
     DashboardSession,
@@ -31,7 +35,12 @@ from .models import (
     Installation,
     PublishedSuggestion,
     Repository,
+    RepositoryConnection,
     Run,
+)
+from .monitoring import (
+    replace_user_repository_connections,
+    user_has_repository_connection,
 )
 from .repository_sync import RepositorySyncConflict, persist_repository_sync
 
@@ -96,6 +105,20 @@ class SessionResponse(BaseModel):
 class RepositoryResponse(BaseModel):
     id: int
     full_name: str
+
+
+class AvailableRepositoryResponse(RepositoryResponse):
+    is_private: bool
+    connected: bool
+
+
+class RepositoryConnectionSelectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repository_ids: list[int] = Field(max_length=10_000)
+
+
+class RepositoryConnectionSelectionResponse(BaseModel):
+    connected_repositories: int
 
 
 class RepositorySyncResponse(BaseModel):
@@ -300,7 +323,7 @@ async def _logout_csrf(
 
 
 async def _authorized_repository(
-    request: Request, repository_id: int, token: str
+    request: Request, repository_id: int, token: str, github_user_id: int
 ) -> Repository:
     session_factory: async_sessionmaker[AsyncSession] | None = request.app.state.session_factory
     assert session_factory is not None
@@ -315,6 +338,10 @@ async def _authorized_repository(
         if repo is None:
             raise HTTPException(404, "Resource not found.")
         github_id = repo.github_repository_id
+    if not await user_has_repository_connection(
+        session_factory, github_user_id=github_user_id, repository_id=repository_id
+    ):
+        raise HTTPException(404, "Resource not found.")
     settings: Settings = request.app.state.settings
     try:
         authorized_installations = await GitHubInstallationClient(
@@ -332,6 +359,57 @@ async def _authorized_repository(
     ):
         raise HTTPException(404, "Resource not found.")
     return repo
+
+
+async def _sync_inventory_for_user(
+    request: Request, oauth_token: str
+) -> tuple[dict[int, GitHubRepository], tuple[int, ...]]:
+    """Refresh the App inventory and return only repositories also visible to this user."""
+    factory = request.app.state.session_factory
+    if factory is None:
+        raise HTTPException(503, "Repository synchronization is unavailable.")
+    settings: Settings = request.app.state.settings
+    client = GitHubInstallationClient(
+        settings.github_app_id,
+        settings.github_app_private_key,
+        client_factory=request.app.state.github_http_client_factory,
+    )
+    try:
+        installations = await client.synchronize(oauth_token)
+        await persist_repository_sync(factory, installations)
+    except GitHubInstallationSyncError as error:
+        logger.warning(
+            "dashboard_repository_sync_failed operation=%s upstream_status=%s upstream_detail=%s diagnostic_code=%s",
+            error.operation,
+            error.status_code,
+            error.upstream_detail,
+            error.diagnostic_code,
+            extra={
+                "operation": error.operation,
+                "upstream_status": error.status_code,
+                "upstream_detail": error.upstream_detail,
+                "diagnostic_code": error.diagnostic_code,
+            },
+        )
+        raise HTTPException(
+            503,
+            "GitHub repository access could not be checked. Verify the OAuth session and App configuration, then retry.",
+        ) from None
+    except (RepositorySyncConflict, SQLAlchemyError) as error:
+        logger.error(
+            "dashboard_repository_sync_persistence_failed error_type=%s",
+            type(error).__name__,
+            extra={"error_type": type(error).__name__},
+        )
+        raise HTTPException(503, "Repository synchronization failed. Please retry.") from None
+    repositories = {
+        repository.github_repository_id: repository
+        for installation in installations
+        for repository in installation.repositories
+        if repository.github_repository_id in installation.authorized_repository_ids
+    }
+    installation_ids = tuple(item.github_installation_id for item in installations)
+    return repositories, installation_ids
 
 
 def create_dashboard_router(settings: Settings) -> APIRouter:
@@ -353,51 +431,22 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
 
     @router.get("/repositories", response_model=list[RepositoryResponse], tags=["dashboard"])
     async def repositories(request: Request) -> list[RepositoryResponse]:
-        _, token = await _get_session(request)
+        authenticated, token = await _get_session(request)
         factory = request.app.state.session_factory
         if factory is None:
             raise HTTPException(503, "Database is unavailable.")
-        github_client = GitHubInstallationClient(
-            settings.github_app_id,
-            settings.github_app_private_key,
-            client_factory=request.app.state.github_http_client_factory,
+        authorized_repositories_by_id, authorized_installation_ids = await _sync_inventory_for_user(
+            request, token
         )
-        try:
-            authorized_installations = await github_client.synchronize(token)
-        except GitHubInstallationSyncError as error:
-            logger.warning(
-                "dashboard_repository_authorization_failed operation=%s upstream_status=%s upstream_detail=%s diagnostic_code=%s",
-                error.operation,
-                error.status_code,
-                error.upstream_detail,
-                error.diagnostic_code,
-                extra={
-                    "operation": error.operation,
-                    "upstream_status": error.status_code,
-                    "upstream_detail": error.upstream_detail,
-                    "diagnostic_code": error.diagnostic_code,
-                },
-            )
-            raise HTTPException(
-                503,
-                "GitHub repository access could not be checked. Verify the OAuth session and App configuration, then retry.",
-            ) from None
-        if not authorized_installations:
+        if not authorized_repositories_by_id:
             return []
-        authorized_installation_ids = tuple(
-            installation.github_installation_id for installation in authorized_installations
-        )
-        authorized_repositories_by_id = {
-            repository.github_repository_id: repository
-            for installation in authorized_installations
-            for repository in installation.repositories
-            if repository.github_repository_id in installation.authorized_repository_ids
-        }
         async with factory() as session:
             rows = await session.scalars(
                 select(Repository)
                 .join(Installation, Repository.installation_id == Installation.id)
+                .join(RepositoryConnection, RepositoryConnection.repository_id == Repository.id)
                 .where(
+                    RepositoryConnection.github_user_id == authenticated.github_user_id,
                     Repository.github_repository_id.is_not(None),
                     Repository.installation_id.is_not(None),
                     Repository.github_repository_id.in_(authorized_repositories_by_id),
@@ -432,44 +481,115 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
         session_factory = request.app.state.session_factory
         if session_factory is None:
             raise HTTPException(503, "Repository synchronization is unavailable.")
-        try:
-            client = GitHubInstallationClient(
-                settings.github_app_id,
-                settings.github_app_private_key,
-                client_factory=request.app.state.github_http_client_factory,
-            )
-            installation_data = await client.synchronize(oauth_token)
-            await persist_repository_sync(session_factory, installation_data)
-        except GitHubInstallationSyncError as error:
-            logger.warning(
-                "dashboard_repository_sync_github_failed operation=%s upstream_status=%s",
-                error.operation,
-                error.status_code,
-                extra={
-                    "operation": error.operation,
-                    "upstream_status": error.status_code,
-                },
-            )
-            raise HTTPException(
-                503, "Repository synchronization failed. Please retry."
-            ) from None
-        except (RepositorySyncConflict, SQLAlchemyError) as error:
-            logger.error(
-                "dashboard_repository_sync_persistence_failed error_type=%s",
-                type(error).__name__,
-                extra={"error_type": type(error).__name__},
-            )
-            raise HTTPException(
-                503, "Repository synchronization failed. Please retry."
-            ) from None
+        repositories_by_id, installation_ids = await _sync_inventory_for_user(request, oauth_token)
         return RepositorySyncResponse(
-            synced_installations=len(installation_data),
-            synced_repositories=len({
-                repository_id
-                for installation in installation_data
-                for repository_id in installation.authorized_repository_ids
-            }),
+            synced_installations=len(installation_ids),
+            synced_repositories=len(repositories_by_id),
         )
+
+    @router.get(
+        "/repositories/available",
+        response_model=list[AvailableRepositoryResponse],
+        tags=["dashboard"],
+    )
+    async def available_repositories(request: Request) -> list[AvailableRepositoryResponse]:
+        authenticated, token = await _get_session(request)
+        repositories_by_id, _ = await _sync_inventory_for_user(request, token)
+        if not repositories_by_id:
+            return []
+        factory = request.app.state.session_factory
+        async with factory() as session:
+            rows = await session.scalars(
+                select(Repository)
+                .join(Installation, Repository.installation_id == Installation.id)
+                .where(
+                    Repository.github_repository_id.in_(repositories_by_id),
+                    Repository.installation_id.is_not(None),
+                )
+                .order_by(Repository.full_name, Repository.id)
+            )
+            candidates = list(rows)
+            connected_ids = set(await session.scalars(
+                select(RepositoryConnection.repository_id).where(
+                    RepositoryConnection.github_user_id == authenticated.github_user_id,
+                    RepositoryConnection.repository_id.in_([item.id for item in candidates]),
+                )
+            )) if candidates else set()
+        return [
+            AvailableRepositoryResponse(
+                id=repository.id,
+                full_name=repositories_by_id[repository.github_repository_id].full_name,
+                is_private=repository.is_private,
+                connected=repository.id in connected_ids,
+            )
+            for repository in candidates
+            if repository.github_repository_id in repositories_by_id
+        ]
+
+    @router.put(
+        "/repositories/connections",
+        response_model=RepositoryConnectionSelectionResponse,
+        tags=["dashboard"],
+    )
+    async def save_repository_connections(
+        body: RepositoryConnectionSelectionRequest,
+        request: Request,
+        authenticated: Annotated[tuple[DashboardSession, str], Depends(_get_session)],
+        _: Annotated[None, Depends(_csrf)],
+    ) -> RepositoryConnectionSelectionResponse:
+        if len(body.repository_ids) != len(set(body.repository_ids)):
+            raise HTTPException(422, "Repository selection contains duplicate entries.")
+        inventory = await _sync_inventory_for_user(request, authenticated[1])
+        repositories_by_id = inventory[0]
+        factory = request.app.state.session_factory
+        if factory is None:
+            raise HTTPException(503, "Repository connections are unavailable.")
+        async with factory() as session:
+            rows = await session.scalars(
+                select(Repository.id).where(
+                    Repository.id.in_(body.repository_ids) if body.repository_ids else Repository.id == -1,
+                    Repository.github_repository_id.in_(repositories_by_id) if repositories_by_id else Repository.id == -1,
+                    Repository.installation_id.is_not(None),
+                )
+            )
+            valid_ids = set(rows)
+        if valid_ids != set(body.repository_ids):
+            raise HTTPException(404, "A selected repository is not currently available to your account and the DocDrift App.")
+        try:
+            connected = await replace_user_repository_connections(
+                factory,
+                github_user_id=authenticated[0].github_user_id,
+                repository_ids=body.repository_ids,
+                available_repository_ids=valid_ids,
+            )
+        except ValueError:
+            raise HTTPException(404, "A selected repository is no longer available.") from None
+        return RepositoryConnectionSelectionResponse(connected_repositories=connected)
+
+    @router.delete(
+        "/repositories/{repository_id}/connection",
+        status_code=204,
+        tags=["dashboard"],
+    )
+    async def disconnect_repository(
+        repository_id: int,
+        request: Request,
+        authenticated: Annotated[tuple[DashboardSession, str], Depends(_get_session)],
+        _: Annotated[None, Depends(_csrf)],
+    ) -> Response:
+        factory = request.app.state.session_factory
+        if factory is None:
+            raise HTTPException(503, "Repository connections are unavailable.")
+        async with factory() as session, session.begin():
+            result = await session.execute(
+                delete(RepositoryConnection).where(
+                    RepositoryConnection.github_user_id == authenticated[0].github_user_id,
+                    RepositoryConnection.repository_id == repository_id,
+                )
+            )
+        if not result.rowcount:
+            raise HTTPException(404, "Resource not found.")
+        return Response(status_code=204)
 
     @router.get(
         "/repositories/{repository_id}/runs",
@@ -482,8 +602,8 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
         limit: int = 50,
         offset: int = 0,
     ) -> list[RunListItem]:
-        _, token = await _get_session(request)
-        await _authorized_repository(request, repository_id, token)
+        authenticated, token = await _get_session(request)
+        await _authorized_repository(request, repository_id, token, authenticated.github_user_id)
         if not 1 <= limit <= MAX_PAGE_SIZE or offset < 0:
             raise HTTPException(422, "Invalid pagination parameters.")
         factory = request.app.state.session_factory
@@ -519,7 +639,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
 
     @router.get("/runs/{run_id}", response_model=RunDetailResponse, tags=["dashboard"])
     async def run_detail(run_id: int, request: Request) -> RunDetailResponse:
-        _, token = await _get_session(request)
+        authenticated, token = await _get_session(request)
         factory = request.app.state.session_factory
         async with factory() as session:
             run = await session.get(Run, run_id)
@@ -536,7 +656,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                 .where(PublishedSuggestion.run_id == run_id)
                 .order_by(PublishedSuggestion.id)
             ))
-        await _authorized_repository(request, repository_id, token)
+        await _authorized_repository(request, repository_id, token, authenticated.github_user_id)
         active = [item for item in findings if not item.ignored]
         suggestion_map: dict[int, list[SuggestionResponse]] = {}
         for item in suggestions:
@@ -781,7 +901,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
             ))
         if suggestion is None:
             raise HTTPException(404, "Resource not found.")
-        await _authorized_repository(request, suggestion.repository_id, token)
+        await _authorized_repository(request, suggestion.repository_id, token, session_record.github_user_id)
         if body.category == "false_positive":
             raise HTTPException(422, "Use the finding feedback endpoint for false-positive reports.")
         try:
@@ -809,7 +929,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
             if run is None:
                 raise HTTPException(404, "Resource not found.")
             repository_id = run.repository_id
-        await _authorized_repository(request, repository_id, token)
+        await _authorized_repository(request, repository_id, token, session_record.github_user_id)
         if body.category != "false_positive":
             raise HTTPException(422, "Accepted/rejected feedback requires a published suggestion.")
         try:
@@ -826,7 +946,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
     @router.get("/findings/{finding_id}/feedback", response_model=FeedbackPage, tags=["feedback"])
     async def finding_feedback_list(finding_id: int, request: Request,
                                     limit: int = 50, offset: int = 0) -> FeedbackPage:
-        _, token = await _get_session(request)
+        authenticated, token = await _get_session(request)
         if not 1 <= limit <= MAX_PAGE_SIZE or offset < 0:
             raise HTTPException(422, "Invalid pagination parameters.")
         factory = request.app.state.session_factory
@@ -838,7 +958,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
             if run is None:
                 raise HTTPException(404, "Resource not found.")
             run_id, repository_id = run.id, run.repository_id
-        await _authorized_repository(request, repository_id, token)
+        await _authorized_repository(request, repository_id, token, authenticated.github_user_id)
         async with factory() as session:
             rows = await session.scalars(select(FeedbackEvent).where(
                 FeedbackEvent.finding_id == finding_id,
@@ -850,7 +970,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
 
     @router.get("/runs/{run_id}/feedback", response_model=FeedbackPage, tags=["feedback"])
     async def run_feedback(run_id: int, request: Request, limit: int = 50, offset: int = 0) -> FeedbackPage:
-        _, token = await _get_session(request)
+        authenticated, token = await _get_session(request)
         if not 1 <= limit <= MAX_PAGE_SIZE or offset < 0:
             raise HTTPException(422, "Invalid pagination parameters.")
         factory = request.app.state.session_factory
@@ -859,7 +979,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
             if run is None:
                 raise HTTPException(404, "Resource not found.")
             repo_id = run.repository_id
-        await _authorized_repository(request, repo_id, token)
+        await _authorized_repository(request, repo_id, token, authenticated.github_user_id)
         async with factory() as session:
             rows = await session.scalars(select(FeedbackEvent).where(
                 FeedbackEvent.run_id == run_id, FeedbackEvent.repository_id == repo_id
@@ -869,8 +989,8 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
 
     @router.get("/repositories/{repository_id}/feedback/metrics", response_model=MetricsResponse, tags=["feedback"])
     async def repository_metrics(repository_id: int, request: Request) -> MetricsResponse:
-        _, token = await _get_session(request)
-        await _authorized_repository(request, repository_id, token)
+        authenticated, token = await _get_session(request)
+        await _authorized_repository(request, repository_id, token, authenticated.github_user_id)
         factory = request.app.state.session_factory
         async with factory() as session:
             latest_decisions = select(

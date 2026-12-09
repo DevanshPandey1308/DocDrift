@@ -48,6 +48,12 @@ class ApiTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.client = TestClient(create_app(Settings(github_webhook_secret=self.secret)))
+        monitoring_patch = patch(
+            "docdrift_api.webhooks.github_repository_is_monitored",
+            new=AsyncMock(return_value=True),
+        )
+        monitoring_patch.start()
+        self.addCleanup(monitoring_patch.stop)
 
     def _signature(self, body: bytes, secret: str | None = None) -> str:
         signing_secret = (secret or self.secret).encode("utf-8")
@@ -255,7 +261,7 @@ class ApiTests(unittest.TestCase):
             "Pull-request intake requires DOCDRIFT_DATABASE_URL to be configured.",
         )
 
-    def test_missing_installation_is_stored_as_absent_not_invented(self) -> None:
+    def test_missing_installation_is_not_queued_or_persisted(self) -> None:
         body = (
             b'{"action":"opened","repository":{"full_name":"owner/project"},'
             b'"pull_request":{"number":3,"head":{"sha":"abc123"}}}'
@@ -268,12 +274,44 @@ class ApiTests(unittest.TestCase):
                 "/webhooks/github", content=body, headers=self._headers(body)
             )
 
-        self.assertEqual(response.status_code, 202)
-        arguments = persist.await_args
-        assert arguments is not None
-        record = arguments.kwargs["pull_request"]
-        self.assertIsNone(record.installation_id)
-        self.assertIsNone(record.github_repository_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ignored")
+        persist.assert_not_awaited()
+
+    def test_unmonitored_repository_event_is_ignored_before_persistence(self) -> None:
+        body = self._pull_request_body()
+        with (
+            patch("docdrift_api.webhooks.github_repository_is_monitored", new=AsyncMock(return_value=False)),
+            patch("docdrift_api.webhooks.persist_pull_request", new=AsyncMock()) as persist,
+        ):
+            response = self._database_client().post(
+                "/webhooks/github", content=body, headers=self._headers(body)
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ignored")
+        persist.assert_not_awaited()
+
+    def test_removed_installation_repository_revokes_app_association(self) -> None:
+        body = b'{"action":"removed","installation":{"id":7},"repositories_removed":[{"id":42}]}'
+        client = TestClient(create_app(
+            Settings(github_webhook_secret=self.secret),
+            session_factory=cast(async_sessionmaker[AsyncSession], object()),
+        ))
+        with patch(
+            "docdrift_api.webhooks.detach_installation_repositories", new=AsyncMock(return_value=1)
+        ) as detach:
+            response = client.post(
+                "/webhooks/github",
+                content=body,
+                headers=self._headers(body, event="installation_repositories", delivery_id="remove-1"),
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "accepted")
+        detach.assert_awaited_once_with(
+            unittest.mock.ANY,
+            github_installation_id=7,
+            github_repository_ids={42},
+        )
 
     def test_database_failure_does_not_return_successful_acceptance(self) -> None:
         body = self._pull_request_body()

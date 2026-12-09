@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .config import Settings
+from .monitoring import detach_installation_repositories, github_repository_is_monitored
 from .persistence import PersistenceResult, PullRequestRecord, persist_pull_request
 from .queue import enqueue_run
 
@@ -213,6 +214,55 @@ def create_webhook_router(settings: Settings) -> APIRouter:
             return _error(400, "invalid_payload", "Webhook JSON payload must be an object.")
 
         normalized_event = event.strip()
+        if normalized_event in {"installation", "installation_repositories"}:
+            action = payload.get("action")
+            installation = payload.get("installation")
+            if not isinstance(installation, dict):
+                return _error(400, "invalid_payload", "Installation webhook payload is incomplete.")
+            try:
+                installation_id = _positive_integer(installation.get("id"), "installation.id")
+            except PayloadValidationError as error:
+                return _error(400, "invalid_payload", str(error))
+            assert installation_id is not None
+            repository_ids: set[int] | None = None
+            should_detach_all = normalized_event == "installation" and action in {"deleted", "suspend"}
+            if normalized_event == "installation_repositories" and action == "removed":
+                removed = payload.get("repositories_removed")
+                if not isinstance(removed, list):
+                    return _error(400, "invalid_payload", "repositories_removed must be a list.")
+                repository_ids = set()
+                try:
+                    for entry in removed:
+                        if not isinstance(entry, dict):
+                            raise PayloadValidationError("repositories_removed entries must be objects.")
+                        repository_ids.add(int(_positive_integer(entry.get("id"), "repository.id") or 0))
+                except (PayloadValidationError, TypeError, ValueError) as error:
+                    return _error(400, "invalid_payload", str(error))
+            if should_detach_all or repository_ids is not None:
+                revocation_session_factory: async_sessionmaker[AsyncSession] | None = request.app.state.session_factory
+                if revocation_session_factory is None:
+                    return _error(503, "database_not_configured", "Installation revocation requires the database.")
+                try:
+                    await detach_installation_repositories(
+                        revocation_session_factory,
+                        github_installation_id=installation_id,
+                        github_repository_ids=repository_ids,
+                    )
+                except SQLAlchemyError:
+                    return _error(503, "persistence_failed", "Installation access could not be updated; retry the delivery.")
+                return WebhookResponse(
+                    status="accepted",
+                    event=normalized_event,
+                    delivery_id=delivery_id,
+                    message="Repository App access was updated; existing analysis history was retained.",
+                )
+            return WebhookResponse(
+                status="ignored",
+                event=normalized_event,
+                delivery_id=delivery_id,
+                message="No repository access revocation was present in this event.",
+            )
+
         if normalized_event != "pull_request":
             return WebhookResponse(
                 status="ignored",
@@ -234,6 +284,29 @@ def create_webhook_router(settings: Settings) -> APIRouter:
                 503,
                 "database_not_configured",
                 "Pull-request intake requires DOCDRIFT_DATABASE_URL to be configured.",
+            )
+
+        if pull_request.github_repository_id is None or pull_request.installation_id is None:
+            return WebhookResponse(
+                status="ignored",
+                event=normalized_event,
+                delivery_id=delivery_id,
+                message="The repository is not connected for DocDrift monitoring.",
+            )
+        try:
+            monitored = await github_repository_is_monitored(
+                session_factory,
+                github_repository_id=pull_request.github_repository_id,
+                github_installation_id=pull_request.installation_id,
+            )
+        except SQLAlchemyError:
+            return _error(503, "authorization_check_failed", "Repository monitoring status could not be checked.")
+        if not monitored:
+            return WebhookResponse(
+                status="ignored",
+                event=normalized_event,
+                delivery_id=delivery_id,
+                message="The repository is not connected for DocDrift monitoring.",
             )
 
         try:

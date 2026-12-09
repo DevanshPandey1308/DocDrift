@@ -14,6 +14,7 @@ export class ApiError extends Error {
 
 const SessionSchema = z.object({ github_login: z.string(), github_user_id: z.number(), expires_at: z.string(), github_app_install_url: z.string().url().nullable() });
 const RepositorySchema = z.object({ id: z.number(), full_name: z.string() });
+const AvailableRepositorySchema = RepositorySchema.extend({ is_private: z.boolean(), connected: z.boolean() });
 const RepositorySyncSchema = z.object({ synced_installations: z.number(), synced_repositories: z.number() });
 const RunSchema = z.object({
   id: z.number(), repository_id: z.number(), pull_request_number: z.number(), head_sha: z.string(),
@@ -38,6 +39,7 @@ const FeedbackSchema = z.object({ id: z.number(), finding_id: z.number(), run_id
 const FeedbackPageSchema = z.object({ items: z.array(FeedbackSchema), limit: z.number(), offset: z.number() });
 
 export type Repository = z.infer<typeof RepositorySchema>;
+export type AvailableRepository = z.infer<typeof AvailableRepositorySchema>;
 export type RunSummary = z.infer<typeof RunSchema>;
 export type RunDetail = z.infer<typeof RunDetailSchema>;
 export type Finding = RunDetail["findings"][number];
@@ -68,11 +70,31 @@ export async function getSession() {
 export async function getRepositories() {
   return z.array(RepositorySchema).parse(await unwrap(await client.GET("/repositories")));
 }
+export async function getAvailableRepositories() {
+  return z.array(AvailableRepositorySchema).parse(await unwrap(await client.GET("/repositories/available")));
+}
 export async function syncRepositories() {
   const csrf = document.cookie.split(";").map((item) => item.trim()).find((item) => item.startsWith("docdrift_csrf="))?.split("=").slice(1).join("=");
   if (!csrf) throw new ApiError(403, "Your session is missing its CSRF token. Reload and try again.");
   const result = await client.POST("/repositories/sync", { headers: { "X-CSRF-Token": decodeURIComponent(csrf) } });
   return RepositorySyncSchema.parse(await unwrap(result));
+}
+export async function saveRepositoryConnections(repositoryIds: number[]) {
+  const csrf = document.cookie.split(";").map((item) => item.trim()).find((item) => item.startsWith("docdrift_csrf="))?.split("=").slice(1).join("=");
+  if (!csrf) throw new ApiError(403, "Your session is missing its CSRF token. Reload and try again.");
+  const result = await client.PUT("/repositories/connections", {
+    headers: { "X-CSRF-Token": decodeURIComponent(csrf) },
+    body: { repository_ids: repositoryIds },
+  });
+  return z.object({ connected_repositories: z.number() }).parse(await unwrap(result));
+}
+export async function disconnectRepository(repositoryId: number) {
+  const csrf = document.cookie.split(";").map((item) => item.trim()).find((item) => item.startsWith("docdrift_csrf="))?.split("=").slice(1).join("=");
+  if (!csrf) throw new ApiError(403, "Your session is missing its CSRF token. Reload and try again.");
+  await unwrap(await client.DELETE("/repositories/{repository_id}/connection", {
+    params: { path: { repository_id: repositoryId } },
+    headers: { "X-CSRF-Token": decodeURIComponent(csrf) },
+  }));
 }
 export async function getRuns(repositoryId: number) {
   return z.array(RunSchema).parse(await unwrap(await client.GET("/repositories/{repository_id}/runs", {

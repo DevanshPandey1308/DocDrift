@@ -279,7 +279,7 @@ Future milestones may add broader checker coverage, changed-symbol selection usi
 
 ### Feedback capture status
 
-Migrations `0008_feedback_events` through `0010_suggestion_outcome_identity` store explicit
+Migrations `0008_feedback_events` through `0013_explicit_repository_connections` store explicit
 `fix_accepted`, `fix_rejected`, and `false_positive` events with finding/run/repository
 integrity constraints, idempotency keys, GitHub OAuth sessions, exact successfully published
 suggestion identities, and exact suggestion association for feedback decisions. Apply them to a dedicated DocDrift database with
@@ -291,25 +291,42 @@ and retrieval routes are available after GitHub OAuth sign-in: `GET /auth/github
 require the `docdrift_csrf` cookie value in `X-CSRF-Token` and a JSON body such as
 `{"category":"fix_accepted","idempotency_key":"review-123","reason":"Applied"}`.
 The session cookie is HttpOnly; OAuth access tokens are encrypted at rest and repository
-access is rechecked against GitHub for each request. On the Repositories page, `POST /repositories/sync`
-uses the signed-in user's OAuth token to list repositories visible to that user, and a separate
-server-generated GitHub App JWT to list current installations. It mints short-lived metadata-only
-installation tokens to list inventories that overlap the user's accessible repositories.
+access is rechecked against GitHub for each request. `GET /repositories` lists only repositories
+the signed-in user explicitly connected for monitoring. On the Repositories page, `POST /repositories/sync`
+refreshes repository availability using the signed-in user's OAuth token and a server-generated
+GitHub App JWT. It mints short-lived installation tokens to list App inventories and intersects
+those with repositories visible to that user. Synchronization only imports availability; it never
+enables monitoring automatically. `GET /repositories/available` returns that intersection and each
+repository's current selection state. `PUT /repositories/connections` atomically replaces the
+user's selection with authorized database repository IDs, and `DELETE /repositories/{id}/connection`
+disconnects one repository. Both write routes require the existing session and CSRF token.
 Installation IDs are discovered server-side; the browser cannot select one. The database upserts
 by GitHub's stable repository ID and updates renamed repository names. Dashboard results require
-both a current App installation inventory and live access for the signed-in user.
+both a current App installation inventory, the user's explicit monitoring selection, and live
+GitHub access for the signed-in user. Historical runs and feedback remain stored after disconnect;
+they are no longer visible to a user who has disconnected or lost GitHub access. For a repository
+selected by multiple users, one active selection is sufficient to process its supported PR events;
+each user's dashboard access remains independently authorized. Disconnecting one user does not
+disable another user's selection.
 Configure `DOCDRIFT_GITHUB_APP_ID`, `DOCDRIFT_GITHUB_APP_SLUG`, and
 `DOCDRIFT_GITHUB_APP_PRIVATE_KEY` in the API environment; the App ID and key are also required
 by the worker. The slug is public app configuration, not a secret. After OAuth login, the
 dashboard automatically calls `POST /repositories/sync` once for that authenticated user and
-refreshes the repository list. The persistent Connect / manage repositories action links to
+refreshes repository availability. The Connect / manage repositories action opens a selection dialog
+with search, visibility filters, and selection controls. Users can also disconnect one repository
+or replace their complete selection. A connection monitors supported pull-request events; it does
+not trigger an immediate full scan. The separate Manage GitHub App access action links to
 `https://github.com/apps/<slug>/installations/new`, where GitHub allows the user to select all
 repositories or only selected repositories. Configure the GitHub App Setup URL to the deployed
 dashboard's `/repositories` route and enable redirect on update. GitHub then returns the browser
 after installation changes. Leave “Request user authorization (OAuth) during installation” off
 so GitHub uses the Setup URL; users authorize the App separately through Continue with GitHub.
 DocDrift ignores any installation ID in the URL and rediscovers access using the current user
-session and server-side App credentials. This reuses the existing schema and requires no migration.
+session and server-side App credentials. Enable the GitHub App's `Pull request`, `Installation`,
+and `Installation repositories` webhook events. Signed installation removal and suspension events
+detach current App access without deleting repository history; the next valid sync can restore
+availability. Migration `0013_explicit_repository_connections` adds a user-to-repository selection
+table and intentionally does not backfill old App-authorized repositories as monitored.
 Synchronization failures return an error and do not display a connected/success state; retrying
 the request is safe. The sync endpoint requires the existing session and CSRF token. GitHub events still do not reliably prove
 per-suggestion acceptance. Acceptance rate uses each suggestion's latest decision: accepted / (accepted + rejected).

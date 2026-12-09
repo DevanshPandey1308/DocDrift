@@ -230,6 +230,18 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(analyze.call_args.kwargs["verified_fix_sink"], list)
         publish.assert_awaited_once()
 
+    async def test_process_run_skips_analysis_after_last_monitor_disconnects(self) -> None:
+        factory = FakeSessionFactory(make_run())
+        with (
+            patch("docdrift_worker.worker.repository_is_monitored", new=AsyncMock(return_value=False)),
+            patch("docdrift_worker.worker.run_analysis_pipeline", new=AsyncMock()) as analyze,
+            patch("docdrift_worker.worker.publish_completed_run", new=AsyncMock()) as publish,
+        ):
+            result = await worker.process_run({"session_factory": factory}, 5)
+        self.assertEqual(result, {"run_id": 5, "state": RunStatus.FAILED.value, "publication": "skipped"})
+        analyze.assert_not_awaited()
+        publish.assert_not_awaited()
+
     async def test_missing_run_is_a_safe_no_op(self) -> None:
         self.assertEqual(
             await worker.process_run({"session_factory": FakeSessionFactory(None)}, 999),  # type: ignore[arg-type]

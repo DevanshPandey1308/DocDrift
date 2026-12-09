@@ -23,6 +23,7 @@ class PersistenceSchemaTests(unittest.TestCase):
                 "feedback_events",
                 "dashboard_sessions",
                 "published_suggestions",
+                "repository_connections",
             },
         )
         installations = Base.metadata.tables["installations"]
@@ -32,6 +33,7 @@ class PersistenceSchemaTests(unittest.TestCase):
         findings = Base.metadata.tables["analysis_findings"]
         feedback = Base.metadata.tables["feedback_events"]
         suggestions = Base.metadata.tables["published_suggestions"]
+        connections = Base.metadata.tables["repository_connections"]
         repositories = Base.metadata.tables["repositories"]
 
         self.assertIn("uq_installations_github_installation_id", {
@@ -54,6 +56,16 @@ class PersistenceSchemaTests(unittest.TestCase):
         self.assertIn("uq_suggestion_identity", {item.name for item in suggestions.constraints})
         self.assertIn("fk_suggestion_finding_run", {item.name for item in suggestions.constraints})
         self.assertIn("fk_suggestion_run_repository", {item.name for item in suggestions.constraints})
+        self.assertIn("uq_repository_connection_user_repo", {
+            item.name for item in connections.constraints
+        })
+        self.assertEqual(connections.c.github_user_id.nullable, False)
+        self.assertEqual(connections.c.repository_id.nullable, False)
+        self.assertIn("repositories.id", {
+            next(iter(column.foreign_keys)).target_fullname
+            for column in connections.columns
+            if column.foreign_keys
+        })
         self.assertTrue(suggestions.c.original_text.nullable)
         self.assertTrue(suggestions.c.replacement_text.nullable)
         self.assertFalse(repositories.c.is_private.nullable)
@@ -90,7 +102,7 @@ class PersistenceSchemaTests(unittest.TestCase):
         script = ScriptDirectory.from_config(config)
         revision = script.get_current_head()
 
-        self.assertEqual(revision, "0012_private_repository_checkout")
+        self.assertEqual(revision, "0013_explicit_repository_connections")
         self.assertIn(RunStatus.AWAITING_ANALYSIS, tuple(RunStatus))
         self.assertTrue((ROOT / "apps/api/migrations/env.py").is_file())
         self.assertEqual(AnalysisFinding.__tablename__, "analysis_findings")

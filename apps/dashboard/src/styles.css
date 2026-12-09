@@ -310,6 +310,26 @@ td { color: var(--color-text-secondary); }
 .repository-search-label { color: var(--color-text-secondary); font-size: 11px; font-weight: 650; }
 .repository-search { width: min(100%, 360px); min-height: 36px; padding: 7px 10px; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-small); font: 12px/1.5 var(--font-sans); }
 .repository-result-count { color: var(--color-text-muted); font-size: 10px; }
+.repository-tile-item { display: flex; align-items: stretch; gap: var(--space-2); }
+.repository-tile-item .repository-tile { flex: 1; }
+.repository-tile-item > .button { align-self: center; }
+.repository-dialog-backdrop { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: var(--space-4); background: rgb(15 27 36 / 42%); }
+.repository-selection-dialog { width: min(100%, 760px); max-height: min(88vh, 820px); overflow: auto; padding: var(--space-5); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-medium); box-shadow: 0 18px 48px rgb(15 27 36 / 20%); }
+.repository-selection-dialog .panel-header { align-items: flex-start; }
+.repository-selection-dialog .panel-header h2 { margin: 0; font-size: 18px; }
+.repository-dialog-description { color: var(--color-text-secondary); font-size: 12px; line-height: 1.6; }
+.repository-dialog-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-4) 0 var(--space-2); }
+.repository-dialog-tools .repository-search { flex: 1 1 180px; }
+.repository-selection-actions, .repository-dialog-footer { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); padding: var(--space-2) 0; }
+.repository-selection-actions { justify-content: flex-start; }
+.repository-selection-list { max-height: 42vh; overflow: auto; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--color-border); }
+.repository-selection-list li { border-bottom: 1px solid var(--color-border); }
+.repository-selection-list label { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3); cursor: pointer; }
+.repository-selection-list input { margin-top: 3px; accent-color: var(--color-accent); }
+.repository-selection-list strong, .repository-selection-list small { display: block; }
+.repository-selection-list strong { color: var(--color-text); font-size: 12px; }
+.repository-selection-list small { margin-top: 3px; color: var(--color-text-muted); font-size: 10px; }
+.repository-dialog-footer { margin-top: var(--space-3); border-top: 1px solid var(--color-border); }
 .onboarding-panel { max-width: 760px; padding: var(--space-6); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-large); }
 .onboarding-panel h2 { margin: var(--space-2) 0; font-size: 18px; letter-spacing: -.25px; }
 .onboarding-panel > p:not(.eyebrow) { max-width: 650px; margin: 0; color: var(--color-text-secondary); font-size: 12px; }

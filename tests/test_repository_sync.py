@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Self, cast
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from cryptography.fernet import Fernet
@@ -192,6 +192,7 @@ class RepositoryAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         *,
         user_can_access: bool = True,
         app_is_installed: bool = True,
+        monitoring_selected: bool = True,
         api_failure: bool = False,
     ) -> Repository:
         repository = Repository(
@@ -239,14 +240,18 @@ class RepositoryAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             session_factory=lambda: Session(),
             github_http_client_factory=factory,
         )))
-        with patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"):
-            return await _authorized_repository(request, 5, "user-oauth-token")  # type: ignore[arg-type]
+        with (
+            patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"),
+            patch("docdrift_api.dashboard.user_has_repository_connection", new=AsyncMock(return_value=monitoring_selected)),
+        ):
+            return await _authorized_repository(request, 5, "user-oauth-token", 42)  # type: ignore[arg-type]
 
     async def test_repository_access_requires_both_user_and_live_app_authorization(self) -> None:
         self.assertEqual((await self.call_authorization()).github_repository_id, 100)
         for options in (
             {"user_can_access": False},
             {"app_is_installed": False},
+            {"monitoring_selected": False},
         ):
             with self.subTest(options=options), self.assertRaises(HTTPException) as raised:
                 await self.call_authorization(**options)
@@ -332,18 +337,26 @@ class RepositorySyncPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RepositorySyncRouteTests(unittest.TestCase):
+    def test_connection_routes_require_authentication(self) -> None:
+        with TestClient(create_app(Settings())) as client:
+            self.assertEqual(client.get("/repositories/available").status_code, 401)
+            self.assertEqual(client.put("/repositories/connections", json={"repository_ids": []}).status_code, 401)
+            self.assertEqual(client.delete("/repositories/5/connection").status_code, 401)
+
     def authenticated_listing_app(
         self,
         handler: Callable[[httpx.Request], httpx.Response],
         *,
         oauth_access_token: str = "oauth-token-for-test",
+        github_user_id: int = 42,
+        connected_repository_ids: tuple[int, ...] = (5,),
     ) -> tuple[Any, str]:
         session_token = "session-token-for-test"
         encryption_key = Fernet.generate_key().decode("ascii")
         dashboard_session = DashboardSession(
             id=1,
             token_hash=hashlib.sha256(session_token.encode()).hexdigest(),
-            github_user_id=42,
+            github_user_id=github_user_id,
             github_login="maintainer",
             encrypted_access_token=Fernet(encryption_key.encode()).encrypt(
                 oauth_access_token.encode()
@@ -357,18 +370,21 @@ class RepositorySyncRouteTests(unittest.TestCase):
                 installation_id=7,
                 github_repository_id=100,
                 full_name="old-owner/old-name",
+                is_private=False,
             ),
             Repository(
                 id=6,
                 installation_id=7,
                 github_repository_id=200,
                 full_name="owner/not-installed",
+                is_private=False,
             ),
             Repository(
                 id=7,
                 installation_id=None,
                 github_repository_id=300,
                 full_name="owner/no-longer-installed",
+                is_private=False,
             ),
         ]
         class Session:
@@ -381,7 +397,14 @@ class RepositorySyncRouteTests(unittest.TestCase):
             async def scalar(self, _statement: object) -> DashboardSession:
                 return dashboard_session
 
-            async def scalars(self, _statement: object) -> list[Repository]:
+            async def scalars(self, statement: object) -> list[Repository]:
+                query = " ".join(str(statement).split())
+                if "SELECT repository_connections.repository_id" in query:
+                    return [repo.id for repo in repositories if repo.id in connected_repository_ids]  # type: ignore[return-value]
+                if "SELECT repositories.id FROM repositories" in query:
+                    return [repo.id for repo in repositories if repo.id == 5]  # type: ignore[return-value]
+                if "repository_connections.github_user_id" in str(statement):
+                    return [repo for repo in repositories if repo.id in connected_repository_ids]
                 return repositories
 
         app = create_app(
@@ -424,13 +447,14 @@ class RepositorySyncRouteTests(unittest.TestCase):
         app, session_token = self.authenticated_listing_app(handler)
         with (
             patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"),
+            patch("docdrift_api.dashboard.persist_repository_sync", new=AsyncMock(return_value=1)),
             TestClient(app) as client,
         ):
             response = client.get(
                 "/repositories", cookies={"docdrift_session": session_token}
             )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
             response.json(),
             [{"id": 5, "full_name": "DevanshPandey1308/docdrift-test-repo"}],
@@ -441,6 +465,109 @@ class RepositorySyncRouteTests(unittest.TestCase):
             ("/app/installations/17/access_tokens", "Bearer app-jwt"),
             ("/installation/repositories", "Bearer installation-token"),
         ])
+
+    def test_available_list_marks_current_selection_without_auto_connecting(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/user/repos":
+                return httpx.Response(200, json=[{"id": 100, "full_name": "org/visible", "private": True}])
+            if request.url.path == "/user/installations":
+                return httpx.Response(200, json={"total_count": 1, "installations": [{"id": 17}]})
+            if request.url.path.endswith("/access_tokens"):
+                return httpx.Response(201, json={"token": "installation-token"})
+            if request.url.path == "/installation/repositories":
+                return httpx.Response(200, json={"total_count": 1, "repositories": [
+                    {"id": 100, "full_name": "org/visible", "private": True},
+                ]})
+            self.fail(f"Unexpected GitHub request: {request.url.path}")
+            return httpx.Response(500)
+
+        app, session_token = self.authenticated_listing_app(handler)
+        with (
+            patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"),
+            patch("docdrift_api.dashboard.persist_repository_sync", new=AsyncMock(return_value=1)) as persist,
+            TestClient(app) as client,
+        ):
+            response = client.get("/repositories/available", cookies={"docdrift_session": session_token})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [{
+            "id": 5,
+            "full_name": "org/visible",
+            "is_private": False,
+            "connected": True,
+        }])
+        persist.assert_awaited_once()
+
+    def test_connection_selection_is_csrf_protected_and_bound_to_live_available_ids(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/user/repos":
+                return httpx.Response(200, json=[{"id": 100, "full_name": "org/visible", "private": False}])
+            if request.url.path == "/user/installations":
+                return httpx.Response(200, json={"total_count": 1, "installations": [{"id": 17}]})
+            if request.url.path.endswith("/access_tokens"):
+                return httpx.Response(201, json={"token": "installation-token"})
+            if request.url.path == "/installation/repositories":
+                return httpx.Response(200, json={"total_count": 1, "repositories": [
+                    {"id": 100, "full_name": "org/visible", "private": False},
+                ]})
+            self.fail(f"Unexpected GitHub request: {request.url.path}")
+            return httpx.Response(500)
+
+        app, session_token = self.authenticated_listing_app(handler)
+        with TestClient(app) as client:
+            no_csrf = client.put("/repositories/connections", json={"repository_ids": [5]}, cookies={"docdrift_session": session_token})
+        self.assertEqual(no_csrf.status_code, 403)
+
+        async def csrf_ok() -> None:
+            return None
+
+        app.dependency_overrides[_csrf] = csrf_ok
+        with (
+            patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"),
+            patch("docdrift_api.dashboard.persist_repository_sync", new=AsyncMock(return_value=1)),
+            patch("docdrift_api.dashboard.replace_user_repository_connections", new=AsyncMock(return_value=1)) as replace_connections,
+            TestClient(app) as client,
+        ):
+            response = client.put("/repositories/connections", json={"repository_ids": [5]}, cookies={"docdrift_session": session_token})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"connected_repositories": 1})
+        replace_connections.assert_awaited_once()
+        self.assertEqual(replace_connections.await_args.kwargs["github_user_id"], 42)
+
+        app.dependency_overrides[_csrf] = csrf_ok
+        with (
+            patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"),
+            patch("docdrift_api.dashboard.persist_repository_sync", new=AsyncMock(return_value=1)),
+            patch("docdrift_api.dashboard.replace_user_repository_connections", new=AsyncMock()) as replace_connections,
+            TestClient(app) as client,
+        ):
+            unauthorized = client.put("/repositories/connections", json={"repository_ids": [6]}, cookies={"docdrift_session": session_token})
+        self.assertEqual(unauthorized.status_code, 404)
+        replace_connections.assert_not_awaited()
+
+    def test_repository_selection_is_empty_when_user_has_not_connected_anything(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/user/repos":
+                return httpx.Response(200, json=[{"id": 100, "full_name": "org/visible", "private": False}])
+            if request.url.path == "/user/installations":
+                return httpx.Response(200, json={"total_count": 1, "installations": [{"id": 17}]})
+            if request.url.path.endswith("/access_tokens"):
+                return httpx.Response(201, json={"token": "installation-token"})
+            if request.url.path == "/installation/repositories":
+                return httpx.Response(200, json={"total_count": 1, "repositories": [
+                    {"id": 100, "full_name": "org/visible", "private": False},
+                ]})
+            self.fail(f"Unexpected GitHub request: {request.url.path}")
+            return httpx.Response(500)
+
+        app, session_token = self.authenticated_listing_app(handler, connected_repository_ids=())
+        with (
+            patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"),
+            patch("docdrift_api.dashboard.persist_repository_sync", new=AsyncMock(return_value=1)),
+            TestClient(app) as client,
+        ):
+            response = client.get("/repositories", cookies={"docdrift_session": session_token})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
 
     def test_two_users_only_receive_repositories_visible_to_their_oauth_account(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
@@ -461,8 +588,8 @@ class RepositorySyncRouteTests(unittest.TestCase):
             self.fail(f"Unexpected GitHub request: {request.url.path}")
             return httpx.Response(500)
 
-        app_a, token_a = self.authenticated_listing_app(handler, oauth_access_token="user-a-token")
-        app_b, token_b = self.authenticated_listing_app(handler, oauth_access_token="user-b-token")
+        app_a, token_a = self.authenticated_listing_app(handler, oauth_access_token="user-a-token", github_user_id=41, connected_repository_ids=(5,))
+        app_b, token_b = self.authenticated_listing_app(handler, oauth_access_token="user-b-token", github_user_id=42, connected_repository_ids=(6,))
         for app, token, expected in (
             (app_a, token_a, [{"id": 5, "full_name": "org/one"}]),
             (app_b, token_b, [{"id": 6, "full_name": "org/two"}]),
@@ -470,7 +597,11 @@ class RepositorySyncRouteTests(unittest.TestCase):
             app.state.github_http_client_factory = lambda **kwargs: httpx.AsyncClient(
                 transport=httpx.MockTransport(handler), **kwargs
             )
-            with patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"), TestClient(app) as client:
+            with (
+                patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"),
+                patch("docdrift_api.dashboard.persist_repository_sync", new=AsyncMock(return_value=1)),
+                TestClient(app) as client,
+            ):
                 response = client.get("/repositories", cookies={"docdrift_session": token})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json(), expected)
@@ -558,6 +689,7 @@ class RepositorySyncRouteTests(unittest.TestCase):
         app.state.github_http_client_factory = factory
         with (
             patch("docdrift_api.dashboard.persist_repository_sync", return_value=1) as persist,
+            patch("docdrift_api.dashboard.replace_user_repository_connections", new=AsyncMock()) as select_repositories,
             patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"),
             TestClient(app) as client,
         ):
@@ -565,6 +697,7 @@ class RepositorySyncRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"synced_installations": 1, "synced_repositories": 1})
         self.assertIsNotNone(persist.await_args)
+        select_repositories.assert_not_awaited()
         persisted = cast(Any, persist.await_args).args[1]
         self.assertEqual([item.github_installation_id for item in persisted], [17])
 

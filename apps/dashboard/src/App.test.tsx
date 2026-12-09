@@ -5,7 +5,7 @@ import { delay, http, HttpResponse } from "msw";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { API, detail } from "./test/handlers";
+import { API, detail, repository } from "./test/handlers";
 import { server } from "./test/server";
 
 function mount(path = "/") {
@@ -152,7 +152,15 @@ describe("dashboard", () => {
     server.use(http.get(`${API}/repositories`, () => HttpResponse.json([])));
     mount("/repositories");
     expect(await screen.findByRole("heading", { name: "Connect a repository to get started" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /connect repositories on github/i })).toHaveAttribute("href", "https://github.com/apps/docdrift-test-app/installations/new");
+    expect(screen.getByRole("button", { name: "Choose repositories to monitor" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /install or manage the docdrift github app/i })).toHaveAttribute("href", "https://github.com/apps/docdrift-test-app/installations/new");
+  });
+
+  it("shows the supported next action when no repository is monitored", async () => {
+    server.use(http.get(`${API}/repositories`, () => HttpResponse.json([])));
+    mount("/");
+    expect(await screen.findByRole("heading", { name: "Connect your first repository to start monitoring documentation drift." })).toBeInTheDocument();
+    expect(screen.getByText(/does not start an immediate full scan/i)).toBeInTheDocument();
   });
 
   it("automatically synchronizes repositories after authentication and opens the App installation flow", async () => {
@@ -167,16 +175,14 @@ describe("dashboard", () => {
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].url).toBe(`${API}/repositories/sync`);
     expect(calls[0].url).not.toContain("untrusted");
-    expect(screen.getByRole("link", { name: /connect \/ manage repositories/i })).toHaveAttribute("href", "https://github.com/apps/docdrift-test-app/installations/new");
+    expect(screen.getByRole("button", { name: /connect \/ manage repositories/i })).toBeEnabled();
+    expect(screen.getByRole("link", { name: /manage github app access/i })).toHaveAttribute("href", "https://github.com/apps/docdrift-test-app/installations/new");
   });
 
   it("shows a direct GitHub App connect action on the post-login overview", async () => {
     server.use(http.get(`${API}/repositories`, () => HttpResponse.json([])));
     mount("/");
-    expect(await screen.findByRole("link", { name: "Connect repositories on GitHub" })).toHaveAttribute(
-      "href",
-      "https://github.com/apps/docdrift-test-app/installations/new",
-    );
+    expect(await screen.findByRole("link", { name: "Choose repositories" })).toHaveAttribute("href", "/repositories");
   });
 
   it("shows recoverable feedback when automatic synchronization fails", async () => {
@@ -197,6 +203,74 @@ describe("dashboard", () => {
     expect(screen.getByText("acme/docs-service")).toBeInTheDocument();
     expect(screen.queryByText("octo/example")).not.toBeInTheDocument();
     expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  });
+
+  it("preserves hidden selections while filtering and saves the explicit monitoring set", async () => {
+    document.cookie = "docdrift_csrf=test-token; path=/";
+    const payloads: unknown[] = [];
+    server.use(
+      http.get(`${API}/repositories`, () => HttpResponse.json([{ id: 12, full_name: "octo/example" }])),
+      http.get(`${API}/repositories/available`, () => HttpResponse.json([
+        { id: 12, full_name: "octo/example", is_private: false, connected: true },
+        { id: 13, full_name: "acme/docs-service", is_private: true, connected: false },
+      ])),
+      http.put(`${API}/repositories/connections`, async ({ request }) => {
+        expect(request.headers.get("X-CSRF-Token")).toBe("test-token");
+        payloads.push(await request.json());
+        return HttpResponse.json({ connected_repositories: 2 });
+      }),
+    );
+    const user = userEvent.setup();
+    mount("/repositories");
+    await user.click(await screen.findByRole("button", { name: /connect \/ manage repositories/i }));
+    expect(await screen.findByRole("dialog", { name: "Choose repositories" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /octo\/example/i })).toBeChecked();
+    await user.type(screen.getByRole("searchbox", { name: "Search available repositories" }), "acme");
+    await user.click(screen.getByRole("checkbox", { name: /acme\/docs-service/i }));
+    expect(screen.queryByRole("checkbox", { name: /octo\/example/i })).not.toBeInTheDocument();
+    await user.clear(screen.getByRole("searchbox", { name: "Search available repositories" }));
+    expect(screen.getByRole("checkbox", { name: /octo\/example/i })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save monitored repositories" }));
+    await waitFor(() => expect(payloads).toEqual([{ repository_ids: [12, 13] }]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("offers a retry when GitHub repository availability cannot be checked", async () => {
+    let attempts = 0;
+    server.use(http.get(`${API}/repositories/available`, () => {
+      attempts += 1;
+      return attempts === 1
+        ? HttpResponse.json({ detail: "unavailable" }, { status: 503 })
+        : HttpResponse.json([{ id: 12, full_name: "octo/example", is_private: false, connected: false }]);
+    }));
+    const user = userEvent.setup();
+    mount("/repositories");
+    await user.click(await screen.findByRole("button", { name: /connect \/ manage repositories/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load data");
+    await user.click(screen.getByRole("button", { name: "Retry availability check" }));
+    expect(await screen.findByRole("checkbox", { name: /octo\/example/i })).not.toBeChecked();
+  });
+
+  it("disconnects only the chosen repository through the CSRF-protected endpoint", async () => {
+    document.cookie = "docdrift_csrf=test-token; path=/";
+    let disconnected = false;
+    const deletes: Request[] = [];
+    server.use(
+      http.get(`${API}/repositories`, () => HttpResponse.json(disconnected ? [] : [repository])),
+      http.delete(`${API}/repositories/:repository_id/connection`, ({ request }) => {
+        deletes.push(request);
+        expect(request.headers.get("X-CSRF-Token")).toBe("test-token");
+        disconnected = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const user = userEvent.setup();
+    mount("/repositories");
+    expect(await screen.findByText("octo/example")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(await screen.findByRole("heading", { name: "Connect a repository to get started" })).toBeInTheDocument();
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].url).toContain("/repositories/12/connection");
   });
 
   it("generates repository settings without claiming server-side persistence", async () => {
@@ -221,15 +295,23 @@ describe("dashboard", () => {
 
   it("synchronizes repositories with CSRF and reports success only after the API accepts it", async () => {
     document.cookie = "docdrift_csrf=test-token; path=/";
-    server.use(http.post(`${API}/repositories/sync`, ({ request }) => {
-      expect(request.headers.get("X-CSRF-Token")).toBe("test-token");
-      return HttpResponse.json({ synced_installations: 1, synced_repositories: 1 });
-    }));
+    const connectionWrites: Request[] = [];
+    server.use(
+      http.post(`${API}/repositories/sync`, ({ request }) => {
+        expect(request.headers.get("X-CSRF-Token")).toBe("test-token");
+        return HttpResponse.json({ synced_installations: 1, synced_repositories: 1 });
+      }),
+      http.put(`${API}/repositories/connections`, ({ request }) => {
+        connectionWrites.push(request);
+        return HttpResponse.json({ connected_repositories: 1 });
+      }),
+    );
     const user = userEvent.setup();
     mount("/repositories");
     await user.click(await screen.findByRole("button", { name: "Sync repositories" }));
     expect(await screen.findByRole("status")).toHaveTextContent(/synchronization complete: 1 repositories available/i);
     expect(await screen.findByText("octo/example")).toBeInTheDocument();
+    expect(connectionWrites).toHaveLength(0);
   });
 
   it("does not report an installation as connected when synchronization fails", async () => {

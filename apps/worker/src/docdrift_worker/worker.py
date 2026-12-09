@@ -9,9 +9,10 @@ from arq.worker import Retry, Worker
 from docdrift_api.config import Settings
 from docdrift_api.database import create_session_factory, dispose_engine
 from docdrift_api.models import Run, RunStatus
+from docdrift_api.monitoring import repository_is_monitored
 from docdrift_api.queue import redis_settings_from_url
 from docdrift_core.orchestration import GroundedVerificationClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -161,6 +162,25 @@ async def process_run(ctx: dict[str, Any], run_id: int) -> dict[str, str | int]:
     if session_factory is None:
         raise RuntimeError("Worker database session factory is not initialized.")
 
+    async def stop_if_unmonitored() -> bool:
+        async with session_factory() as session:
+            run = await session.scalar(select(Run).where(Run.id == run_id))
+            if run is None or await repository_is_monitored(
+                session_factory, repository_id=run.repository_id
+            ):
+                return False
+        async with session_factory() as session, session.begin():
+            await session.execute(
+                update(Run)
+                .where(Run.id == run_id)
+                .values(status=RunStatus.FAILED, publication_status="skipped")
+            )
+        logger.info("run_skipped_repository_not_monitored", extra={"run_id": run_id})
+        return True
+
+    if await stop_if_unmonitored():
+        return {"run_id": run_id, "state": RunStatus.FAILED.value, "publication": "skipped"}
+
     try:
         verified_fix_suggestions: list[VerifiedFixSuggestion] = []
         provider = ctx.get("llm_provider")
@@ -221,6 +241,9 @@ async def process_run(ctx: dict[str, Any], run_id: int) -> dict[str, str | int]:
 
     publication = "not_attempted"
     if state == RunStatus.COMPLETED.value:
+        if await stop_if_unmonitored():
+            _discard_llm_controls(ctx, run_id)
+            return {"run_id": run_id, "state": RunStatus.FAILED.value, "publication": "skipped"}
         try:
             publication = await publish_completed_run(
                 session_factory,
