@@ -1,0 +1,211 @@
+{
+  "audit_source_revision": "85eb4c4539afe50ceccf1278e3120251c9f58364",
+  "checked_in_cases_json_count": 0,
+  "configured_repositories": [
+    {
+      "configured_url": "https://github.com/psf/requests",
+      "head": "3c7baaa05ab4aa49cc819ce3a819d260de19c157",
+      "name": "requests",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/pallets/click",
+      "head": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+      "name": "click",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/pallets/flask",
+      "head": "49943b5a94413a530761350f04e896f76e8d620e",
+      "name": "flask",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/encode/httpx",
+      "head": "7cff5f79bc78649bbcd3fd9aa7a74c86e0f63016",
+      "name": "httpx",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/encode/uvicorn",
+      "head": "a99c1b76ee9caea67ff98e2ccc457bd372db193f",
+      "name": "uvicorn",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/encode/starlette",
+      "head": "271c277da0ff64e2048a4d46ecc812b9d61db5f6",
+      "name": "starlette",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/fastapi/typer",
+      "head": "2517edde5a1292a712e2f16e600754c52c6f00d9",
+      "name": "typer",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/Textualize/rich",
+      "head": "3a109ccdffe5b2d0e30684a304fbd388e99ce57b",
+      "name": "rich",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/mkdocs/mkdocs",
+      "head": "2862536793b3c67d9d83c33e0dd6d50a791928f8",
+      "name": "mkdocs",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/tqdm/tqdm",
+      "head": "9cf5a12b1f955468a17f0ba3c59092b23e4258ac",
+      "name": "tqdm",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/benoitc/gunicorn",
+      "head": "5ced50eedef45f46fa77702f6a6c5e3272bb9278",
+      "name": "gunicorn",
+      "origin_matches": true,
+      "working_tree_clean": true
+    },
+    {
+      "configured_url": "https://github.com/psf/black",
+      "head": "a12e95913f5181f357f210207ea2c37f6b970174",
+      "name": "black",
+      "origin_matches": true,
+      "working_tree_clean": true
+    }
+  ],
+  "dd008_artifacts": {
+    "files": [
+      {
+        "bytes": 14661,
+        "path": "benchmark/results/llm/deterministic.json",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "c575aeac53267f322b4bd2ce0a0ef0828d60f521097f7411a44bc286630030fa"
+      },
+      {
+        "bytes": 11515,
+        "path": "benchmark/results/llm/diagnostic-20261209T143854545679Z.json",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "efe2fd3db04845c3139ad5f37c565719f35fb13ac08310c531717873438cb446"
+      },
+      {
+        "bytes": 31018,
+        "path": "benchmark/results/llm/latest.json",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "7f9ebbb82befe87ea7f414732a564b4bfeb506de6792b0af3e27b24f9b7af1cd"
+      },
+      {
+        "bytes": 2438,
+        "path": "benchmark/results/llm/deterministic.md",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "e7d993abe1648bf81e6a8a28d2f858d7f3f37847a1712d77fe24f1c28a2e0abf"
+      },
+      {
+        "bytes": 4331,
+        "path": "benchmark/results/llm/diagnostic-20261209T143854545679Z.md",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "a41e0d4104c4b0efee51f1e871e3b3999879275b539c863e4c680592b84a0f10"
+      },
+      {
+        "bytes": 3906,
+        "path": "benchmark/results/llm/latest.md",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "60d9444a92afed81e2157243cf41c98fcfd8bbc46b50f5a9c144fa7255877714"
+      }
+    ],
+    "scan_scope": "existing benchmark/results/llm/*.json and *.md; common PEM private-key, GitHub token, and credential-assignment patterns; no matches",
+    "secret_pattern_match_counts": {
+      "per_file": {
+        "github_token": 0,
+        "pem_private_key": 0,
+        "secret_assignment": 0
+      }
+    }
+  },
+  "existing_human_review_packet": {
+    "all_statuses_automatic_candidate_only": true,
+    "historical": 60,
+    "items": 100,
+    "legacy_current_false_candidates": 40
+  },
+  "fresh_current_false_findings": {
+    "command": "python -m benchmark.real fp-sample --max 150 --out benchmark/results/dd012/pilot-20261209/current_findings_reproduced.csv",
+    "duplicate_exact_locations": 0,
+    "repositories": {
+      "black": 1,
+      "httpx": 2,
+      "mkdocs": 2,
+      "rich": 1
+    },
+    "rows": 6
+  },
+  "historical_candidate_audit": {
+    "blank_labels": 150,
+    "pinned_commits_checked": 300,
+    "rows": 150,
+    "unavailable_parent_or_commit_references": 0,
+    "unique_candidate_keys": 150
+  },
+  "legacy_false_review_csv": {
+    "all_labels_blank": true,
+    "duplicates": 7,
+    "reconciled": {
+      "csv_exact_location_claim_keys": 116,
+      "csv_origin_commit": "5782de1d3b481e3330bd0c8f392d6fa35f414332",
+      "csv_rows": 123,
+      "duplicate_rows": 7,
+      "excluded_from_precision_denominator": true,
+      "overlap_with_fresh_current_false_sample": 4,
+      "prior_packet_current_candidates": 40,
+      "reason": "fp_review.csv was first committed before subsequent deterministic checker hardening (including 725737d, 8696edd, 507f096); the fixed packet reused those stale rows without rerunning fp-sample.",
+      "recheck_counts": {
+        "ambiguous_multiple": 2,
+        "false": 4,
+        "unverifiable": 34
+      },
+      "rechecked_against_current_source_revision": "85eb4c4539afe50ceccf1278e3120251c9f58364",
+      "source_revision_in_prior_report": "e8bade017b15168726accdc4a6edf674950958bc"
+    },
+    "rows": 123
+  },
+  "llm_artifacts_preserved": true,
+  "milestone": "DD-012",
+  "privacy_review": "New report stores only selected public documentation/source citations and summarized evidence; no provider transcripts, secrets or private source trees are copied."
+}

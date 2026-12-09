@@ -1,0 +1,241 @@
+{
+  "artifacts": {
+    "blind_independent_review_packet": "independent_review_packet.json",
+    "fresh_current_finding_csv": "current_findings_reproduced.csv",
+    "historical_cases": "historical_cases.json",
+    "historical_evaluator_output": "historical_run/",
+    "legacy_packet_reconciliation": "legacy_packet_reconciliation.json",
+    "resource_audit": "resource_audit.json",
+    "review": "review.json"
+  },
+  "blueprint_targets": {
+    "assessment": "Not assessable as acceptance targets. The provisional pilot point estimates (historical recall 0/4; current location precision 4/6) are below the first two thresholds but are too small and not independently reviewed.",
+    "findings_resolved_without_llm_target": 0.6,
+    "high_severity_precision_target": 0.85,
+    "historical_recall_target": 0.75
+  },
+  "corpus": {
+    "configured_repositories": 12,
+    "fresh_current_false_findings": 6,
+    "historical_candidates": 150,
+    "historical_labels_in_source_csv": 0,
+    "independent_human_labels": 0,
+    "legacy_current_false_candidate_rows": 123,
+    "review_packet_automatic_only_items": 100,
+    "reviewed_current_false_findings": 6,
+    "reviewed_historical_candidates": 15,
+    "reviewed_location_labels": 21
+  },
+  "created_date": "2026-12-09",
+  "current_false_finding_sample": {
+    "by_claim_type": {
+      "file_path": {
+        "false_positive": 2,
+        "real_drift": 0,
+        "reviewed_locations": 2
+      },
+      "python_version": {
+        "false_positive": 0,
+        "real_drift": 4,
+        "reviewed_locations": 4
+      }
+    },
+    "false_positive_per_repository": "Not extrapolated; two false alarms are in a six-finding sample across four repositories.",
+    "location_level": {
+      "false_discovery_proportion": 0.3333333333333333,
+      "false_discovery_proportion_denominator": 6,
+      "false_discovery_proportion_numerator": 2,
+      "precision": 0.6666666666666666,
+      "precision_denominator": 6,
+      "precision_numerator": 4,
+      "wilson_95": [
+        0.299993315138392,
+        0.9032285888942195
+      ]
+    },
+    "provisional_labels": {
+      "false_positive": 2,
+      "real_drift": 4
+    },
+    "selection": "All six FALSE findings reproduced by fresh fp-sample at the source revision, across four repositories; not a random claim sample.",
+    "unique_assertion_level": {
+      "false_discovery_proportion": 0.4,
+      "false_discovery_proportion_denominator": 5,
+      "false_discovery_proportion_numerator": 2,
+      "precision": 0.6,
+      "precision_denominator": 5,
+      "precision_numerator": 3,
+      "wilson_95": [
+        0.2307242812760128,
+        0.882379225767352
+      ]
+    }
+  },
+  "dd008_preservation": {
+    "artifacts": [
+      {
+        "bytes": 14661,
+        "path": "benchmark/results/llm/deterministic.json",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "c575aeac53267f322b4bd2ce0a0ef0828d60f521097f7411a44bc286630030fa"
+      },
+      {
+        "bytes": 11515,
+        "path": "benchmark/results/llm/diagnostic-20261209T143854545679Z.json",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "efe2fd3db04845c3139ad5f37c565719f35fb13ac08310c531717873438cb446"
+      },
+      {
+        "bytes": 31018,
+        "path": "benchmark/results/llm/latest.json",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "7f9ebbb82befe87ea7f414732a564b4bfeb506de6792b0af3e27b24f9b7af1cd"
+      },
+      {
+        "bytes": 2438,
+        "path": "benchmark/results/llm/deterministic.md",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "e7d993abe1648bf81e6a8a28d2f858d7f3f37847a1712d77fe24f1c28a2e0abf"
+      },
+      {
+        "bytes": 4331,
+        "path": "benchmark/results/llm/diagnostic-20261209T143854545679Z.md",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "a41e0d4104c4b0efee51f1e871e3b3999879275b539c863e4c680592b84a0f10"
+      },
+      {
+        "bytes": 3906,
+        "path": "benchmark/results/llm/latest.md",
+        "secret_pattern_matches": {
+          "github_token": 0,
+          "pem_private_key": 0,
+          "secret_assignment": 0
+        },
+        "sha256": "60d9444a92afed81e2157243cf41c98fcfd8bbc46b50f5a9c144fa7255877714"
+      }
+    ],
+    "secret_pattern_scan": "No PEM private-key, GitHub token, or credential-assignment pattern matches in inspected existing LLM artifacts. Files remain outside this DD-012 commit."
+  },
+  "historical_sample": {
+    "confirmed_drift_cases": 4,
+    "deterministic_pipeline": {
+      "evaluator_reasons": {
+        "not_extracted": 4
+      },
+      "false_findings_on_fixed_revision": 0,
+      "fn": 4,
+      "fp": null,
+      "recall": 0.0,
+      "recall_denominator": 4,
+      "recall_numerator": 0,
+      "skipped_cases": 0,
+      "tn": null,
+      "tp": 0,
+      "wilson_95": [
+        0.0,
+        0.4898908364545973
+      ]
+    },
+    "miss_analysis": {
+      "markdown_case_candidate_type_guess": "environment_variable",
+      "markdown_case_reviewed_type": "other",
+      "markdown_general_prose_not_extracted": 1,
+      "note": "The core extractor is Markdown-only. The general protocol statement is not an environment-variable claim and is not extracted.",
+      "unsupported_RST_cases": 3
+    },
+    "per_reviewed_claim_type": {
+      "cli_flag": {
+        "confirmed_drift": 1,
+        "detected": 0,
+        "missed": 1
+      },
+      "environment_variable": {
+        "confirmed_drift": 1,
+        "detected": 0,
+        "missed": 1
+      },
+      "other": {
+        "confirmed_drift": 1,
+        "detected": 0,
+        "missed": 1
+      },
+      "python_version": {
+        "confirmed_drift": 1,
+        "detected": 0,
+        "missed": 1
+      }
+    },
+    "provisional_labels": {
+      "drifted": 4,
+      "not_drift": 10,
+      "skip": 1
+    },
+    "selection": "15 entries from existing deterministic stratified packet, spanning 12 repositories and all six miner type guesses; maintainer-edited documents are a selected, non-random frame."
+  },
+  "legacy_packet_reconciliation": {
+    "csv_exact_location_claim_keys": 116,
+    "csv_origin_commit": "5782de1d3b481e3330bd0c8f392d6fa35f414332",
+    "csv_rows": 123,
+    "duplicate_rows": 7,
+    "excluded_from_precision_denominator": true,
+    "overlap_with_fresh_current_false_sample": 4,
+    "prior_packet_current_candidates": 40,
+    "reason": "fp_review.csv was first committed before subsequent deterministic checker hardening (including 725737d, 8696edd, 507f096); the fixed packet reused those stale rows without rerunning fp-sample.",
+    "recheck_counts": {
+      "ambiguous_multiple": 2,
+      "false": 4,
+      "unverifiable": 34
+    },
+    "rechecked_against_current_source_revision": "85eb4c4539afe50ceccf1278e3120251c9f58364",
+    "source_revision_in_prior_report": "e8bade017b15168726accdc4a6edf674950958bc"
+  },
+  "milestone": "DD-012",
+  "reproduction_commands": [
+    "$env:PYTHONPATH = \".;apps/api/src;packages/core/src;packages/cli/src;apps/mcp/src\"",
+    "python -m benchmark.real fp-sample --max 150 --out benchmark/results/dd012/pilot-20261209/current_findings_reproduced.csv",
+    "python -m benchmark.real evaluate --cases benchmark/results/dd012/pilot-20261209/historical_cases.json --out benchmark/results/dd012/pilot-20261209/historical_run"
+  ],
+  "resource_integrity": {
+    "current_duplicate_assertion_group": "HTTPX minimum Python 3.9+ repeated in README.md and docs/index.md",
+    "current_duplicate_assertion_groups": 1,
+    "fresh_current_false_findings_duplicate_locations": 0,
+    "historical_exact_duplicate_candidates": 0,
+    "historical_parent_and_commit_refs_available": "300/300",
+    "legacy_false_review_csv_duplicate_rows": 7
+  },
+  "reviewer_provenance": "All labels are provisional Codex evidence review; independently human-reviewed cases: 0.",
+  "source_revision": "85eb4c4539afe50ceccf1278e3120251c9f58364",
+  "status": "PARTIAL",
+  "unavailable_metrics": {
+    "abstention_rate": null,
+    "combined_precision_recall_f1": null,
+    "combined_tp_fp_fn_tn": null,
+    "deterministic_resolution_coverage": null,
+    "false_positive_rate": null,
+    "high_severity_precision": null,
+    "high_severity_recall": null,
+    "overall_claim_coverage": null,
+    "production_latency": null,
+    "reason": "The historical drift-positive sample and the sampled current FALSE findings are separate, biased populations; severity, negative controls, and a complete claim denominator are absent."
+  }
+}

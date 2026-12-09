@@ -1,0 +1,42 @@
+[
+  {
+    "claim_type": "environment_variable",
+    "fixed_false": false,
+    "fixed_verdict": "not_extracted",
+    "id": "real-00013",
+    "outcome": "FN",
+    "parent_verdict": "not_extracted",
+    "reason": "not_extracted",
+    "repo": "click"
+  },
+  {
+    "claim_type": "cli_flag",
+    "fixed_false": false,
+    "fixed_verdict": "not_extracted",
+    "id": "real-00018",
+    "outcome": "FN",
+    "parent_verdict": "not_extracted",
+    "reason": "not_extracted",
+    "repo": "click"
+  },
+  {
+    "claim_type": "python_version",
+    "fixed_false": false,
+    "fixed_verdict": "not_extracted",
+    "id": "real-00038",
+    "outcome": "FN",
+    "parent_verdict": "not_extracted",
+    "reason": "not_extracted",
+    "repo": "gunicorn"
+  },
+  {
+    "claim_type": "environment_variable",
+    "fixed_false": false,
+    "fixed_verdict": "not_extracted",
+    "id": "real-00040",
+    "outcome": "FN",
+    "parent_verdict": "not_extracted",
+    "reason": "not_extracted",
+    "repo": "gunicorn"
+  }
+]

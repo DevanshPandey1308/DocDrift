@@ -225,6 +225,29 @@ single accuracy rate without a paired, explicitly labeled case set. The
 approximately 200-case blueprint gold set and its accuracy targets remain
 unverified until adequate independent labels exist.
 
+#### DD-012 pilot and candidate freshness
+
+The 2026-12-09 pilot is recorded separately in
+[`benchmark/results/dd012/pilot-20261209/`](results/dd012/pilot-20261209/).
+It contains provisional AI-assisted labels and scored evaluations; none are
+independent human labels. The original review packet and null-metric report are
+preserved. The audit found that the checked-in `fp_review.csv` was generated
+before later checker hardening and its 40-item packet sample does not reproduce
+as current FALSE findings. Before starting a new review, generate a fresh sample
+to a separate file so existing review labels are not overwritten, then pass that
+file explicitly to `review-packet`:
+
+```powershell
+$env:PYTHONPATH = ".;apps/api/src;packages/core/src;packages/cli/src;apps/mcp/src"
+python -m benchmark.real fp-sample --max 150 --out benchmark/results/dd012/current-fp-review.csv
+python -m benchmark.real review-packet --fp-review benchmark/results/dd012/current-fp-review.csv
+```
+
+Record the DocDrift source revision with the sample. Candidate files and packet
+items are not current predictions unless `fp-sample` reproduces them at that
+revision. Keep provisional labels separate from human-reviewed labels and do
+not use them to claim that the blueprint's accuracy targets have been met.
+
 ## Optional local LLM evaluation
 
 The optional Ollama adapter has a separate 36-case synthetic controlled

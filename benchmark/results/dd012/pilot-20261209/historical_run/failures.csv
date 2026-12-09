@@ -1,0 +1,5 @@
+﻿id,repo,doc_path,claim_type,reason,fixed_false
+real-00013,click,docs/arguments.rst,environment_variable,not_extracted,False
+real-00018,click,docs/arguments.rst,cli_flag,not_extracted,False
+real-00038,gunicorn,README.rst,python_version,not_extracted,False
+real-00040,gunicorn,docs/content/dirty.md,environment_variable,not_extracted,False

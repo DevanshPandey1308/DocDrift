@@ -1,0 +1,17 @@
+{
+  "csv_exact_location_claim_keys": 116,
+  "csv_origin_commit": "5782de1d3b481e3330bd0c8f392d6fa35f414332",
+  "csv_rows": 123,
+  "duplicate_rows": 7,
+  "excluded_from_precision_denominator": true,
+  "overlap_with_fresh_current_false_sample": 4,
+  "prior_packet_current_candidates": 40,
+  "reason": "fp_review.csv was first committed before subsequent deterministic checker hardening (including 725737d, 8696edd, 507f096); the fixed packet reused those stale rows without rerunning fp-sample.",
+  "recheck_counts": {
+    "ambiguous_multiple": 2,
+    "false": 4,
+    "unverifiable": 34
+  },
+  "rechecked_against_current_source_revision": "85eb4c4539afe50ceccf1278e3120251c9f58364",
+  "source_revision_in_prior_report": "e8bade017b15168726accdc4a6edf674950958bc"
+}
