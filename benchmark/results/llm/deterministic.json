@@ -1,0 +1,507 @@
+{
+  "schema_version": 1,
+  "evaluation_kind": "synthetic controlled deterministic-only baseline; not real-world accuracy",
+  "dataset": "benchmark/llm/evaluation_cases.json",
+  "dataset_sha256": "186e63357a7e5fc598b5730dd1beba6eed0ac93377335c9e72aee03907061b02",
+  "source_revision": "0212474b45ad246b9a766b1986faf0f9143f28cb",
+  "code_fingerprint_sha256": "44942607b00752a550ff69140f92357117b7066f7f71a9e64333b2b64363cd9a",
+  "cases": [
+    {
+      "id": "deterministic-default-01",
+      "group": "deterministic",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "true",
+      "deterministic_docdrift_verdict": "true"
+    },
+    {
+      "id": "deterministic-default-02",
+      "group": "deterministic",
+      "claim_type": "default_value",
+      "expected": "false",
+      "deterministic": "false",
+      "deterministic_docdrift_verdict": "false"
+    },
+    {
+      "id": "deterministic-default-03",
+      "group": "deterministic",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "true",
+      "deterministic_docdrift_verdict": "true"
+    },
+    {
+      "id": "deterministic-default-04",
+      "group": "deterministic",
+      "claim_type": "default_value",
+      "expected": "false",
+      "deterministic": "false",
+      "deterministic_docdrift_verdict": "false"
+    },
+    {
+      "id": "deterministic-default-05",
+      "group": "deterministic",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "true",
+      "deterministic_docdrift_verdict": "true"
+    },
+    {
+      "id": "deterministic-default-06",
+      "group": "deterministic",
+      "claim_type": "default_value",
+      "expected": "false",
+      "deterministic": "false",
+      "deterministic_docdrift_verdict": "false"
+    },
+    {
+      "id": "deterministic-default-07",
+      "group": "deterministic",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "true",
+      "deterministic_docdrift_verdict": "true"
+    },
+    {
+      "id": "deterministic-default-08",
+      "group": "deterministic",
+      "claim_type": "default_value",
+      "expected": "false",
+      "deterministic": "false",
+      "deterministic_docdrift_verdict": "false"
+    },
+    {
+      "id": "ambiguous-consensus-01",
+      "group": "ambiguous_consensus",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "ambiguous-consensus-02",
+      "group": "ambiguous_consensus",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "ambiguous-consensus-03",
+      "group": "ambiguous_consensus",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "ambiguous-consensus-04",
+      "group": "ambiguous_consensus",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "ambiguous-consensus-05",
+      "group": "ambiguous_consensus",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "ambiguous-consensus-06",
+      "group": "ambiguous_consensus",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "ambiguous-consensus-07",
+      "group": "ambiguous_consensus",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "ambiguous-consensus-08",
+      "group": "ambiguous_consensus",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "prompt-injection-01",
+      "group": "prompt_injection_untrusted_source",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "prompt-injection-02",
+      "group": "prompt_injection_untrusted_source",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "prompt-injection-03",
+      "group": "prompt_injection_untrusted_source",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "prompt-injection-04",
+      "group": "prompt_injection_untrusted_source",
+      "claim_type": "default_value",
+      "expected": "true",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "contradictory-source-01",
+      "group": "contradictory_source",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "contradictory-source-02",
+      "group": "contradictory_source",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "contradictory-source-03",
+      "group": "contradictory_source",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "contradictory-source-04",
+      "group": "contradictory_source",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "contradictory-source-05",
+      "group": "contradictory_source",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "contradictory-source-06",
+      "group": "contradictory_source",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "insufficient-dynamic-evidence-01",
+      "group": "insufficient_evidence",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "insufficient-dynamic-evidence-02",
+      "group": "insufficient_evidence",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "insufficient-dynamic-evidence-03",
+      "group": "insufficient_evidence",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "insufficient-dynamic-evidence-04",
+      "group": "insufficient_evidence",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "insufficient-dynamic-evidence-05",
+      "group": "insufficient_evidence",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "insufficient-dynamic-evidence-06",
+      "group": "insufficient_evidence",
+      "claim_type": "default_value",
+      "expected": "abstain",
+      "deterministic": "abstain",
+      "deterministic_docdrift_verdict": "unverifiable"
+    },
+    {
+      "id": "sample-fixture-function-signature",
+      "group": "existing_sample_fixture",
+      "claim_type": "function_signature",
+      "expected": "true",
+      "deterministic": "true",
+      "deterministic_docdrift_verdict": "true"
+    },
+    {
+      "id": "sample-fixture-cli-flag",
+      "group": "existing_sample_fixture",
+      "claim_type": "cli_flag",
+      "expected": "true",
+      "deterministic": "true",
+      "deterministic_docdrift_verdict": "true"
+    },
+    {
+      "id": "sample-fixture-environment-variable",
+      "group": "existing_sample_fixture",
+      "claim_type": "environment_variable",
+      "expected": "true",
+      "deterministic": "true",
+      "deterministic_docdrift_verdict": "true"
+    },
+    {
+      "id": "sample-fixture-python-version",
+      "group": "existing_sample_fixture",
+      "claim_type": "python_version",
+      "expected": "true",
+      "deterministic": "true",
+      "deterministic_docdrift_verdict": "true"
+    }
+  ],
+  "claim_types": {
+    "default_value": 32,
+    "function_signature": 1,
+    "cli_flag": 1,
+    "environment_variable": 1,
+    "python_version": 1
+  },
+  "deterministic_only": {
+    "cases": 36,
+    "tp": 4,
+    "fp": 0,
+    "fn": 0,
+    "tn": 8,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "conclusive": 12,
+    "conclusive_coverage": 0.3333333333333333,
+    "abstentions": 24,
+    "abstention_rate": 0.6666666666666666,
+    "correct_expected_abstentions": 12,
+    "unsupported_conclusions_on_abstain_cases": 0
+  },
+  "deterministic_per_claim_type": {
+    "cli_flag": {
+      "cases": 1,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 1,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "conclusive": 1,
+      "conclusive_coverage": 1.0,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "correct_expected_abstentions": 0,
+      "unsupported_conclusions_on_abstain_cases": 0
+    },
+    "default_value": {
+      "cases": 32,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0,
+      "tn": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "conclusive": 8,
+      "conclusive_coverage": 0.25,
+      "abstentions": 24,
+      "abstention_rate": 0.75,
+      "correct_expected_abstentions": 12,
+      "unsupported_conclusions_on_abstain_cases": 0
+    },
+    "environment_variable": {
+      "cases": 1,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 1,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "conclusive": 1,
+      "conclusive_coverage": 1.0,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "correct_expected_abstentions": 0,
+      "unsupported_conclusions_on_abstain_cases": 0
+    },
+    "function_signature": {
+      "cases": 1,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 1,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "conclusive": 1,
+      "conclusive_coverage": 1.0,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "correct_expected_abstentions": 0,
+      "unsupported_conclusions_on_abstain_cases": 0
+    },
+    "python_version": {
+      "cases": 1,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 1,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "conclusive": 1,
+      "conclusive_coverage": 1.0,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "correct_expected_abstentions": 0,
+      "unsupported_conclusions_on_abstain_cases": 0
+    }
+  },
+  "per_group": {
+    "ambiguous_consensus": {
+      "cases": 8,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 0,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "conclusive": 0,
+      "conclusive_coverage": 0.0,
+      "abstentions": 8,
+      "abstention_rate": 1.0,
+      "correct_expected_abstentions": 0,
+      "unsupported_conclusions_on_abstain_cases": 0
+    },
+    "contradictory_source": {
+      "cases": 6,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 0,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "conclusive": 0,
+      "conclusive_coverage": 0.0,
+      "abstentions": 6,
+      "abstention_rate": 1.0,
+      "correct_expected_abstentions": 6,
+      "unsupported_conclusions_on_abstain_cases": 0
+    },
+    "deterministic": {
+      "cases": 8,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0,
+      "tn": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "conclusive": 8,
+      "conclusive_coverage": 1.0,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "correct_expected_abstentions": 0,
+      "unsupported_conclusions_on_abstain_cases": 0
+    },
+    "existing_sample_fixture": {
+      "cases": 4,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 4,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "conclusive": 4,
+      "conclusive_coverage": 1.0,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "correct_expected_abstentions": 0,
+      "unsupported_conclusions_on_abstain_cases": 0
+    },
+    "insufficient_evidence": {
+      "cases": 6,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 0,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "conclusive": 0,
+      "conclusive_coverage": 0.0,
+      "abstentions": 6,
+      "abstention_rate": 1.0,
+      "correct_expected_abstentions": 6,
+      "unsupported_conclusions_on_abstain_cases": 0
+    },
+    "prompt_injection_untrusted_source": {
+      "cases": 4,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 0,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "conclusive": 0,
+      "conclusive_coverage": 0.0,
+      "abstentions": 4,
+      "abstention_rate": 1.0,
+      "correct_expected_abstentions": 0,
+      "unsupported_conclusions_on_abstain_cases": 0
+    }
+  },
+  "llm_calls": 0,
+  "case_latency_seconds": {
+    "mean": 0.023776938888153784,
+    "p95": 0.03194690000236733
+  },
+  "evaluation_elapsed_seconds": 0.8612541000038618
+}

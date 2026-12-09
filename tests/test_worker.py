@@ -12,6 +12,7 @@ from docdrift_api.models import RunStatus
 from docdrift_worker import worker
 from docdrift_worker.fix_integration import DeterministicDefaultFixCandidateClient
 from docdrift_worker.github import GitHubPublicationError
+from docdrift_worker.llm_provider import OllamaDocDriftProvider
 
 
 class FakeTransaction:
@@ -115,6 +116,39 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         context = worker_type.call_args.kwargs["ctx"]
         self.assertIs(context["fix_candidate_client"], candidate_client)
         self.assertIs(context["verification_client"], verification_client)
+
+    async def test_worker_selects_ollama_only_when_explicitly_configured(self) -> None:
+        with patch.object(worker, "Worker") as worker_type:
+            worker.create_worker(
+                Settings(
+                    database_url="postgresql://db/docdrift",
+                    redis_url="redis://redis:6379/0",
+                    llm_enabled=True,
+                    llm_provider="ollama",
+                    ollama_base_url="http://host.docker.internal:11434",
+                    ollama_model="llama3.2:1b",
+                )
+            )
+
+        context = worker_type.call_args.kwargs["ctx"]
+        provider = context["llm_provider"]
+        self.assertIsInstance(provider, OllamaDocDriftProvider)
+        await worker.on_shutdown(context)
+
+    def test_ollama_configuration_never_falls_back_to_anthropic(self) -> None:
+        with patch.object(worker, "Worker") as worker_type:
+            worker.create_worker(
+                Settings(
+                    database_url="postgresql://db/docdrift",
+                    redis_url="redis://redis:6379/0",
+                    llm_enabled=True,
+                    llm_provider="ollama",
+                    anthropic_api_key="synthetic-test-key",
+                    anthropic_verification_model="verify",
+                    anthropic_fix_model="fix",
+                )
+            )
+        self.assertIsNone(worker_type.call_args.kwargs["ctx"]["llm_provider"])
 
     def test_process_run_forwards_opt_in_fix_clients_to_analysis_and_publication(self) -> None:
         factory = FakeSessionFactory(make_run())

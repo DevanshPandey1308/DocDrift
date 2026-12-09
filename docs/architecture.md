@@ -38,10 +38,16 @@ snippet types. Requests are bounded to 16 snippets, 4,000 characters per snippet
 more than 60 seconds, plus the trusted evidence-sufficiency gate. Provider responses may
 be a JSON object or JSON text; duplicate JSON keys, malformed output, provider errors and
 timeouts all abstain without exposing provider exception details. Cancellation propagates.
-The optional worker adapter uses Anthropic's official async SDK and structured JSON output;
-the SDK is an optional `llm` dependency. It has no tools or repository access. Enablement,
-API key, and model identifiers are explicit environment settings. With the feature disabled
-or incompletely configured, analysis remains deterministic-only.
+The worker supports Anthropic's optional async SDK and Ollama's local asynchronous HTTP
+chat API. Both send only the bounded claim/evidence payload, request the same structured
+JSON schema, and have no tools or repository access. Ollama uses a configured HTTP(S)
+endpoint and model; Docker deployments must point that endpoint at a reachable host/service
+(container `localhost` is not the Windows host). Ollama is never started or downloaded by
+DocDrift. Provider selection is explicit and does not fall back between providers.
+Enablement remains opt-in; an unavailable or incompletely configured provider leaves the
+analysis deterministic-only, and provider errors abstain. Both adapters preserve the same
+run-scoped cache, timeout, token-budget accounting, evidence validator and correction
+publication safeguards.
 
 `docdrift_core.orchestration.orchestrate_verification` is an explicit opt-in adapter
 for callers that have a deterministic `unverifiable` finding and already-selected

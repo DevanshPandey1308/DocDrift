@@ -86,11 +86,14 @@ class Settings:
     database_url: str | None = field(default=None, repr=False)
     redis_url: str | None = field(default=None, repr=False)
     llm_enabled: bool = False
+    llm_provider: str = "anthropic"
     anthropic_api_key: str | None = field(default=None, repr=False)
     anthropic_verification_model: str = ""
     anthropic_fix_model: str = ""
     llm_timeout_seconds: float = 20.0
     llm_run_token_budget: int = 20_000
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = ""
     github_oauth_client_id: str | None = None
     github_oauth_client_secret: str | None = field(default=None, repr=False)
     dashboard_session_encryption_key: str | None = field(default=None, repr=False)
@@ -101,6 +104,19 @@ class Settings:
     def __post_init__(self) -> None:
         if self.environment not in {"development", "test", "production"}:
             raise ValueError("DOCDRIFT_ENVIRONMENT must be development, test, or production.")
+        if self.llm_provider not in {"anthropic", "ollama"}:
+            raise ValueError("DOCDRIFT_LLM_PROVIDER must be 'anthropic' or 'ollama'.")
+        if self.llm_provider == "ollama":
+            ollama_url = urlsplit(self.ollama_base_url)
+            if (
+                ollama_url.scheme not in {"http", "https"}
+                or not ollama_url.netloc
+                or ollama_url.username is not None
+                or ollama_url.password is not None
+                or ollama_url.query
+                or ollama_url.fragment
+            ):
+                raise ValueError("DOCDRIFT_OLLAMA_BASE_URL must be an absolute HTTP(S) URL.")
         origin = urlsplit(self.dashboard_origin)
         if (
             origin.scheme not in {"http", "https"}
@@ -206,6 +222,7 @@ class Settings:
         database_url = os.getenv("DOCDRIFT_DATABASE_URL")
         redis_url = os.getenv("DOCDRIFT_REDIS_URL")
         llm_enabled = os.getenv("DOCDRIFT_LLM_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
+        llm_provider = os.getenv("DOCDRIFT_LLM_PROVIDER", "anthropic").strip().lower()
         api_key = os.getenv("ANTHROPIC_API_KEY")
         try:
             timeout = float(os.getenv("DOCDRIFT_LLM_TIMEOUT_SECONDS", "20"))
@@ -226,11 +243,14 @@ class Settings:
             database_url=database_url.strip() if database_url and database_url.strip() else None,
             redis_url=redis_url.strip() if redis_url and redis_url.strip() else None,
             llm_enabled=llm_enabled,
+            llm_provider=llm_provider,
             anthropic_api_key=api_key.strip() if api_key and api_key.strip() else None,
             anthropic_verification_model=os.getenv("DOCDRIFT_ANTHROPIC_VERIFICATION_MODEL", "").strip(),
             anthropic_fix_model=os.getenv("DOCDRIFT_ANTHROPIC_FIX_MODEL", "").strip(),
             llm_timeout_seconds=timeout,
             llm_run_token_budget=token_budget,
+            ollama_base_url=os.getenv("DOCDRIFT_OLLAMA_BASE_URL", "http://localhost:11434").strip().rstrip("/"),
+            ollama_model=os.getenv("DOCDRIFT_OLLAMA_MODEL", "").strip(),
             github_oauth_client_id=(os.getenv("DOCDRIFT_GITHUB_OAUTH_CLIENT_ID") or "").strip() or None,
             github_oauth_client_secret=(os.getenv("DOCDRIFT_GITHUB_OAUTH_CLIENT_SECRET") or "").strip() or None,
             dashboard_session_encryption_key=(os.getenv("DOCDRIFT_SESSION_ENCRYPTION_KEY") or "").strip() or None,

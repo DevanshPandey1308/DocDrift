@@ -22,7 +22,7 @@ from .fix_integration import (
     VerifiedFixSuggestion,
 )
 from .github import GitHubPublicationError
-from .llm_provider import AnthropicDocDriftProvider, RunLLMControls
+from .llm_provider import AnthropicDocDriftProvider, OllamaDocDriftProvider, RunLLMControls
 from .pipeline import run_analysis_pipeline
 from .publication import publish_completed_run
 
@@ -51,19 +51,33 @@ def create_worker(
     if not worker_settings.database_url:
         raise ValueError("DOCDRIFT_DATABASE_URL must be configured for the worker.")
 
-    llm_provider: AnthropicDocDriftProvider | None = None
-    if worker_settings.llm_enabled and worker_settings.anthropic_api_key and worker_settings.anthropic_verification_model and worker_settings.anthropic_fix_model:
-        try:
-            llm_provider = AnthropicDocDriftProvider.from_api_key(
-                worker_settings.anthropic_api_key,
-                verification_model=worker_settings.anthropic_verification_model,
-                fix_model=worker_settings.anthropic_fix_model,
+    llm_provider: AnthropicDocDriftProvider | OllamaDocDriftProvider | None = None
+    if worker_settings.llm_enabled and worker_settings.llm_provider == "anthropic":
+        if (
+            worker_settings.anthropic_api_key
+            and worker_settings.anthropic_verification_model
+            and worker_settings.anthropic_fix_model
+        ):
+            try:
+                llm_provider = AnthropicDocDriftProvider.from_api_key(
+                    worker_settings.anthropic_api_key,
+                    verification_model=worker_settings.anthropic_verification_model,
+                    fix_model=worker_settings.anthropic_fix_model,
+                    timeout_seconds=worker_settings.llm_timeout_seconds,
+                )
+            except ImportError:
+                logger.warning("llm_provider_unavailable", extra={"reason": "optional_sdk_missing"})
+        else:
+            logger.warning("llm_provider_unavailable", extra={"reason": "incomplete_anthropic_configuration"})
+    elif worker_settings.llm_enabled and worker_settings.llm_provider == "ollama":
+        if worker_settings.ollama_model:
+            llm_provider = OllamaDocDriftProvider(
+                base_url=worker_settings.ollama_base_url,
+                model=worker_settings.ollama_model,
                 timeout_seconds=worker_settings.llm_timeout_seconds,
             )
-        except ImportError:
-            logger.warning("llm_provider_unavailable", extra={"reason": "optional_sdk_missing"})
-    elif worker_settings.llm_enabled:
-        logger.warning("llm_provider_unavailable", extra={"reason": "incomplete_configuration"})
+        else:
+            logger.warning("llm_provider_unavailable", extra={"reason": "ollama_model_not_configured"})
 
     return Worker(
         functions=[process_run],
@@ -108,7 +122,7 @@ async def on_shutdown(ctx: dict[str, Any]) -> None:
     if engine is not None:
         await dispose_engine(engine)
     provider = ctx.get("llm_provider")
-    if isinstance(provider, AnthropicDocDriftProvider):
+    if isinstance(provider, (AnthropicDocDriftProvider, OllamaDocDriftProvider)):
         await provider.close()
     logger.info("worker_stopped")
 
@@ -152,7 +166,9 @@ async def process_run(ctx: dict[str, Any], run_id: int) -> dict[str, str | int]:
         provider = ctx.get("llm_provider")
         controls_by_run = ctx.setdefault("llm_controls_by_run", {})
         llm_controls = None
-        if isinstance(provider, AnthropicDocDriftProvider) and isinstance(controls_by_run, dict):
+        if isinstance(
+            provider, (AnthropicDocDriftProvider, OllamaDocDriftProvider)
+        ) and isinstance(controls_by_run, dict):
             existing = controls_by_run.get(run_id)
             if isinstance(existing, RunLLMControls):
                 llm_controls = existing

@@ -224,3 +224,12 @@ sample. These are separate selected samples and must not be combined into a
 single accuracy rate without a paired, explicitly labeled case set. The
 approximately 200-case blueprint gold set and its accuracy targets remain
 unverified until adequate independent labels exist.
+
+## Optional local LLM evaluation
+
+The optional Ollama adapter has a separate 36-case synthetic controlled
+comparison. It runs the production extraction, deterministic checker, evidence
+selection, grounding gate and verification orchestration with and without the
+local model. See [`benchmark/llm/README.md`](llm/README.md) for the fixed labels,
+reproduction command, metric definitions and current live-inference status. This
+controlled set is not a human-labeled real-repository benchmark.

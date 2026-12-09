@@ -6,8 +6,9 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Protocol
 
+import httpx
 from docdrift_core.llm_client import ProviderResponse, VerificationRequest
 from docdrift_core.models import Evidence, Finding, to_dict
 
@@ -192,12 +193,144 @@ class AnthropicDocDriftProvider:
         return FixCandidateResponse(replacement, input_tokens, output_tokens)
 
 
+class OllamaDocDriftProvider:
+    """Local Ollama chat adapter using the same strict schemas and evidence contract."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        model: str,
+        timeout_seconds: float,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._verification_model = model
+        self._fix_model = model
+        self._timeout_seconds = timeout_seconds
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(
+            base_url=base_url.rstrip("/"), timeout=timeout_seconds
+        )
+
+    async def close(self) -> None:
+        """Close the owned local HTTP client during worker shutdown."""
+        if self._owns_client:
+            await self._client.aclose()
+
+    async def _chat(
+        self, *, system: str, schema: dict[str, object], payload: object
+    ) -> ProviderResponse:
+        response = await self._client.post(
+            "/api/chat",
+            json={
+                "model": self._verification_model,
+                "stream": False,
+                "format": schema,
+                "options": {"temperature": 0},
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": _json(payload)},
+                ],
+            },
+            timeout=self._timeout_seconds,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, Mapping):
+            raise TypeError("Ollama returned an invalid response object")
+        message = data.get("message")
+        if not isinstance(message, Mapping) or not isinstance(message.get("content"), str):
+            raise TypeError("Ollama response did not contain message text")
+        input_tokens = data.get("prompt_eval_count")
+        output_tokens = data.get("eval_count")
+        usage = (input_tokens, output_tokens)
+        if not all(
+            value is None
+            or (isinstance(value, int) and not isinstance(value, bool) and value >= 0)
+            for value in usage
+        ):
+            input_tokens = output_tokens = None
+        return ProviderResponse(message["content"], input_tokens, output_tokens)
+
+    async def verify(self, request: VerificationRequest) -> ProviderResponse:
+        payload = {
+            "claim": {
+                "type": request.claim.type.value,
+                "subject": request.claim.subject,
+                "expected": request.claim.expected,
+                "text": request.claim.text,
+            },
+            "evidence": [
+                {"ref": item.reference, "path": item.path, "line": item.line, "text": item.text}
+                for item in request.evidence
+            ],
+        }
+        return await self._chat(
+            system=VERIFY_SYSTEM_PROMPT, schema=_VERIFICATION_SCHEMA, payload=payload
+        )
+
+    async def propose_replacement(
+        self, finding: Finding, evidence: tuple[Evidence, ...]
+    ) -> FixCandidateResponse | None:
+        bounded: list[dict[str, object]] = []
+        total = 0
+        for item in evidence:
+            if len(bounded) >= MAX_FIX_EVIDENCE_ITEMS:
+                break
+            text = item.snippet[: MAX_FIX_EVIDENCE_CHARS - total]
+            if not text.strip():
+                continue
+            bounded.append({"path": item.path, "line": item.line, "text": text})
+            total += len(text)
+            if total >= MAX_FIX_EVIDENCE_CHARS:
+                break
+        if not bounded:
+            return None
+        original_span = finding.claim.text[finding.claim.span_start : finding.claim.span_end]
+        payload = {
+            "claim": finding.claim.text,
+            "target": {
+                "document_path": finding.claim.document_path,
+                "line": finding.claim.line,
+                "expected_original_span": original_span,
+            },
+            "trusted_source_evidence": bounded,
+        }
+        response = await self._chat(system=FIX_SYSTEM_PROMPT, schema=_FIX_SCHEMA, payload=payload)
+        response_text = response.output
+        if not isinstance(response_text, str):
+            return None
+        try:
+            value = _strict_json(response_text)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(value, Mapping) or set(value) != {"replacement"}:
+            return None
+        replacement = value["replacement"]
+        if not isinstance(replacement, str):
+            return None
+        return FixCandidateResponse(replacement, response.input_tokens, response.output_tokens)
+
+
+class _RunProvider(Protocol):
+    """Provider surface required by per-run caching and token controls."""
+
+    _verification_model: str
+    _fix_model: str
+
+    async def verify(self, request: VerificationRequest) -> ProviderResponse: ...
+
+    async def propose_replacement(
+        self, finding: Finding, evidence: tuple[Evidence, ...]
+    ) -> FixCandidateResponse | None: ...
+
+
 class RunLLMControls:
     """Run-local single-flight cache and actual-token budget for both LLM operations."""
 
     def __init__(
         self,
-        provider: AnthropicDocDriftProvider,
+        provider: _RunProvider,
         *,
         token_budget: int,
         timeout_seconds: float = 20.0,

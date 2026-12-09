@@ -20,6 +20,8 @@ secrets/
 *.swp
 benchmark/datasets/synthetic/
 benchmark/results/*
+!benchmark/results/llm/
+!benchmark/results/llm/**
 !benchmark/results/latest.md
 !benchmark/results/before.json
 !benchmark/results/triage.md
