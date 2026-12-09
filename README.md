@@ -279,7 +279,7 @@ Future milestones may add broader checker coverage, changed-symbol selection usi
 
 ### Feedback capture status
 
-Migrations `0008_feedback_events` through `0013_explicit_repository_connections` store explicit
+Migrations `0008_feedback_events` through `0013_repository_connections` store explicit
 `fix_accepted`, `fix_rejected`, and `false_positive` events with finding/run/repository
 integrity constraints, idempotency keys, GitHub OAuth sessions, exact successfully published
 suggestion identities, and exact suggestion association for feedback decisions. Apply them to a dedicated DocDrift database with
@@ -325,7 +325,7 @@ DocDrift ignores any installation ID in the URL and rediscovers access using the
 session and server-side App credentials. Enable the GitHub App's `Pull request`, `Installation`,
 and `Installation repositories` webhook events. Signed installation removal and suspension events
 detach current App access without deleting repository history; the next valid sync can restore
-availability. Migration `0013_explicit_repository_connections` adds a user-to-repository selection
+availability. Migration `0013_repository_connections` adds a user-to-repository selection
 table and intentionally does not backfill old App-authorized repositories as monitored.
 Synchronization failures return an error and do not display a connected/success state; retrying
 the request is safe. The sync endpoint requires the existing session and CSRF token. GitHub events still do not reliably prove

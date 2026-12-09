@@ -102,11 +102,18 @@ class PersistenceSchemaTests(unittest.TestCase):
         script = ScriptDirectory.from_config(config)
         revision = script.get_current_head()
 
-        self.assertEqual(revision, "0013_explicit_repository_connections")
+        self.assertEqual(revision, "0013_repository_connections")
         self.assertIn(RunStatus.AWAITING_ANALYSIS, tuple(RunStatus))
         self.assertTrue((ROOT / "apps/api/migrations/env.py").is_file())
         self.assertEqual(AnalysisFinding.__tablename__, "analysis_findings")
         self.assertEqual(FeedbackEvent.__tablename__, "feedback_events")
+
+    def test_alembic_revision_identifiers_fit_version_column(self) -> None:
+        config = Config(str(ROOT / "apps/api/alembic.ini"))
+        script = ScriptDirectory.from_config(config)
+
+        oversized = [revision.revision for revision in script.walk_revisions() if len(revision.revision) > 32]
+        self.assertEqual(oversized, [])
 
 
 if __name__ == "__main__":

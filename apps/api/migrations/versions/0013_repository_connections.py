@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0013_explicit_repository_connections"
+revision = "0013_repository_connections"
 down_revision = "0012_private_repository_checkout"
 branch_labels = None
 depends_on = None
