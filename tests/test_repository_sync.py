@@ -4,6 +4,7 @@ import hashlib
 import unittest
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Self, cast
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from docdrift_api.config import Settings
-from docdrift_api.dashboard import _csrf, _get_session
+from docdrift_api.dashboard import _authorized_repository, _csrf, _get_session
 from docdrift_api.github_installations import (
     GitHubInstallationClient,
     GitHubInstallationSyncError,
@@ -20,6 +21,7 @@ from docdrift_api.github_installations import (
 from docdrift_api.main import create_app
 from docdrift_api.models import DashboardSession, Repository
 from docdrift_api.repository_sync import persist_repository_sync
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -110,9 +112,11 @@ class GitHubInstallationClientTests(unittest.IsolatedAsyncioTestCase):
                     {"id": 100, "full_name": "org/one", "private": False},
                     {"id": 101, "full_name": "org/two", "private": False},
                 ])
-            if request.url.path == "/app/installations":
-                self.assertTrue(request.headers["authorization"].startswith("Bearer app-jwt"))
-                return httpx.Response(200, json=[{"id": 17}, {"id": 18}])
+            if request.url.path == "/user/installations":
+                self.assertEqual(request.headers["authorization"], "Bearer oauth-user-token")
+                if request.url.params.get("page") == "1":
+                    return httpx.Response(200, json={"total_count": 2, "installations": [{"id": 17}]})
+                return httpx.Response(200, json={"total_count": 2, "installations": [{"id": 18}]})
             if request.url.path.endswith("/access_tokens"):
                 self.assertTrue(request.headers["authorization"].startswith("Bearer app-jwt"))
                 return httpx.Response(201, json={"token": f"installation-token-{request.url.path.split('/')[-2]}"})
@@ -137,6 +141,7 @@ class GitHubInstallationClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests[0][0], "/user/repos")
         self.assertEqual(requests[0][1], "Bearer oauth-user-token")
         self.assertEqual(requests[0][2], "1")
+        self.assertTrue(any(path == "/user/installations" and page == "2" for path, _, page in requests))
         self.assertTrue(any(path == "/installation/repositories" and page == "2" for path, _, page in requests))
         self.assertTrue(any(path == "/installation/repositories" and page == "2" for path, _, page in requests))
         self.assertTrue(all(_TEST_KEY not in str(record) for record in requests))
@@ -145,6 +150,8 @@ class GitHubInstallationClientTests(unittest.IsolatedAsyncioTestCase):
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/user/repos":
                 return httpx.Response(200, json=[])
+            if request.url.path == "/user/installations":
+                return httpx.Response(200, json={"total_count": 0, "installations": []})
             return httpx.Response(200, json=[])
 
         client = self.client(handler)
@@ -164,8 +171,8 @@ class GitHubInstallationClientTests(unittest.IsolatedAsyncioTestCase):
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/user/repos":
                 return httpx.Response(200, json=[{"id": 100, "full_name": "org/one", "private": False}])
-            if request.url.path == "/app/installations":
-                return httpx.Response(200, json=[{"id": 17}, {"id": 17}])
+            if request.url.path == "/user/installations":
+                return httpx.Response(200, json={"total_count": 2, "installations": [{"id": 17}, {"id": 17}]})
             if request.url.path.endswith("/access_tokens"):
                 return httpx.Response(201, json={"token": "installation-token"})
             return httpx.Response(200, json={"total_count": 2, "repositories": [
@@ -177,6 +184,78 @@ class GitHubInstallationClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(len(result[0].repositories), 1)
         self.assertEqual(result[0].repositories[0].full_name, "org/one")
+
+
+class RepositoryAuthorizationTests(unittest.IsolatedAsyncioTestCase):
+    async def call_authorization(
+        self,
+        *,
+        user_can_access: bool = True,
+        app_is_installed: bool = True,
+        api_failure: bool = False,
+    ) -> Repository:
+        repository = Repository(
+            id=5, installation_id=7, github_repository_id=100, full_name="org/repo"
+        )
+
+        class Session:
+            async def __aenter__(self) -> Self:
+                return self
+
+            async def __aexit__(self, *_: object) -> None:
+                return None
+
+            async def scalar(self, _statement: object) -> Repository:
+                return repository
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/user/repos":
+                if api_failure:
+                    return httpx.Response(503, json={"message": "unavailable"})
+                return httpx.Response(
+                    200,
+                    json=[{"id": 100, "full_name": "org/repo", "private": False}]
+                    if user_can_access
+                    else [],
+                )
+            if request.url.path == "/user/installations":
+                installations = [{"id": 17}] if app_is_installed else []
+                return httpx.Response(200, json={"total_count": len(installations), "installations": installations})
+            if request.url.path.endswith("/access_tokens"):
+                return httpx.Response(201, json={"token": "installation-token"})
+            if request.url.path == "/installation/repositories":
+                return httpx.Response(200, json={
+                    "total_count": 1,
+                    "repositories": [{"id": 100, "full_name": "org/repo", "private": False}],
+                })
+            self.fail(f"Unexpected GitHub request: {request.url.path}")
+            return httpx.Response(500)
+
+        def factory(**kwargs: Any) -> httpx.AsyncClient:
+            return httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs)
+
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+            settings=Settings(github_app_id="123", github_app_private_key=_TEST_KEY),
+            session_factory=lambda: Session(),
+            github_http_client_factory=factory,
+        )))
+        with patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"):
+            return await _authorized_repository(request, 5, "user-oauth-token")  # type: ignore[arg-type]
+
+    async def test_repository_access_requires_both_user_and_live_app_authorization(self) -> None:
+        self.assertEqual((await self.call_authorization()).github_repository_id, 100)
+        for options in (
+            {"user_can_access": False},
+            {"app_is_installed": False},
+        ):
+            with self.subTest(options=options), self.assertRaises(HTTPException) as raised:
+                await self.call_authorization(**options)
+            self.assertEqual(raised.exception.status_code, 404)
+
+    async def test_repository_authorization_upstream_failure_fails_closed(self) -> None:
+        with self.assertRaises(HTTPException) as raised:
+            await self.call_authorization(api_failure=True)
+        self.assertEqual(raised.exception.status_code, 503)
 
 
 class _Transaction:
@@ -254,7 +333,10 @@ class RepositorySyncPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
 class RepositorySyncRouteTests(unittest.TestCase):
     def authenticated_listing_app(
-        self, handler: Callable[[httpx.Request], httpx.Response]
+        self,
+        handler: Callable[[httpx.Request], httpx.Response],
+        *,
+        oauth_access_token: str = "oauth-token-for-test",
     ) -> tuple[Any, str]:
         session_token = "session-token-for-test"
         encryption_key = Fernet.generate_key().decode("ascii")
@@ -264,7 +346,7 @@ class RepositorySyncRouteTests(unittest.TestCase):
             github_user_id=42,
             github_login="maintainer",
             encrypted_access_token=Fernet(encryption_key.encode()).encrypt(
-                b"oauth-token-for-test"
+                oauth_access_token.encode()
             ).decode("ascii"),
             csrf_token_hash="unused",
             expires_at=datetime.now(UTC) + timedelta(hours=1),
@@ -325,8 +407,8 @@ class RepositorySyncRouteTests(unittest.TestCase):
                     {"id": 100, "full_name": "DevanshPandey1308/docdrift-test-repo", "private": False},
                     {"id": 200, "full_name": "owner/not-installed", "private": False},
                 ])
-            if request.url.path == "/app/installations":
-                return httpx.Response(200, json=[{"id": 17}])
+            if request.url.path == "/user/installations":
+                return httpx.Response(200, json={"total_count": 1, "installations": [{"id": 17}]})
             if request.url.path.endswith("/access_tokens"):
                 return httpx.Response(201, json={"token": "installation-token"})
             if request.url.path == "/installation/repositories":
@@ -355,14 +437,47 @@ class RepositorySyncRouteTests(unittest.TestCase):
         )
         self.assertEqual(requests, [
             ("/user/repos", "Bearer oauth-token-for-test"),
-            ("/app/installations", "Bearer app-jwt"),
+            ("/user/installations", "Bearer oauth-token-for-test"),
             ("/app/installations/17/access_tokens", "Bearer app-jwt"),
             ("/installation/repositories", "Bearer installation-token"),
         ])
 
+    def test_two_users_only_receive_repositories_visible_to_their_oauth_account(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/user/repos":
+                if request.headers["authorization"] == "Bearer user-a-token":
+                    return httpx.Response(200, json=[{"id": 100, "full_name": "org/one", "private": False}])
+                if request.headers["authorization"] == "Bearer user-b-token":
+                    return httpx.Response(200, json=[{"id": 200, "full_name": "org/two", "private": False}])
+            if request.url.path == "/user/installations":
+                return httpx.Response(200, json={"total_count": 1, "installations": [{"id": 17}]})
+            if request.url.path.endswith("/access_tokens"):
+                return httpx.Response(201, json={"token": "installation-token"})
+            if request.url.path == "/installation/repositories":
+                return httpx.Response(200, json={"total_count": 2, "repositories": [
+                    {"id": 100, "full_name": "org/one", "private": False},
+                    {"id": 200, "full_name": "org/two", "private": False},
+                ]})
+            self.fail(f"Unexpected GitHub request: {request.url.path}")
+            return httpx.Response(500)
+
+        app_a, token_a = self.authenticated_listing_app(handler, oauth_access_token="user-a-token")
+        app_b, token_b = self.authenticated_listing_app(handler, oauth_access_token="user-b-token")
+        for app, token, expected in (
+            (app_a, token_a, [{"id": 5, "full_name": "org/one"}]),
+            (app_b, token_b, [{"id": 6, "full_name": "org/two"}]),
+        ):
+            app.state.github_http_client_factory = lambda **kwargs: httpx.AsyncClient(
+                transport=httpx.MockTransport(handler), **kwargs
+            )
+            with patch("docdrift_api.github_installations.jwt.encode", return_value="app-jwt"), TestClient(app) as client:
+                response = client.get("/repositories", cookies={"docdrift_session": token})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), expected)
+
     def test_repository_list_logs_sanitized_upstream_failure(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
-            if request.url.path == "/app/installations":
+            if request.url.path == "/user/installations":
                 return httpx.Response(403, json={"message": "sensitive upstream detail"})
             if request.url.path == "/user/repos":
                 return httpx.Response(200, json=[])
@@ -380,7 +495,7 @@ class RepositorySyncRouteTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 503)
-        self.assertIn("operation=app_installations", logs.output[0])
+        self.assertIn("operation=user_installations", logs.output[0])
         self.assertIn("upstream_status=403", logs.output[0])
         self.assertIn("upstream_detail=sensitive upstream detail", logs.output[0])
         self.assertNotIn("oauth-token-for-test", logs.output[0])
@@ -417,9 +532,9 @@ class RepositorySyncRouteTests(unittest.TestCase):
                 if request.url.path == "/user/repos":
                     self.assertEqual(request.headers["authorization"], "Bearer oauth-token")
                     return httpx.Response(200, json=[{"id": 100, "full_name": "org/visible", "private": False}])
-                if request.url.path == "/app/installations":
-                    self.assertEqual(request.headers["authorization"], "Bearer app-jwt")
-                    return httpx.Response(200, json=[{"id": 17}])
+                if request.url.path == "/user/installations":
+                    self.assertEqual(request.headers["authorization"], "Bearer oauth-token")
+                    return httpx.Response(200, json={"total_count": 1, "installations": [{"id": 17}]})
                 if request.url.path.endswith("/access_tokens"):
                     return httpx.Response(201, json={"token": "hidden-installation-token"})
                 return httpx.Response(200, json={"total_count": 1, "repositories": [

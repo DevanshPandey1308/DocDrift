@@ -1,10 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { getMetrics, getRepositories, getRuns } from "../api/client";
-import { EmptyState, ErrorPanel, LoadingState, MetricCard, MetricStrip, PageHeader, StatusBadge } from "../components/ui";
+import { Button, EmptyState, ErrorPanel, LoadingState, MetricCard, MetricStrip, PageHeader, StatusBadge } from "../components/ui";
 import { formatDate } from "../utils/date";
 
-export function Overview() {
+export function Overview({
+  installationUrl,
+  bootstrapSyncStatus = "idle",
+  retryBootstrapSync,
+}: {
+  installationUrl?: string | null;
+  bootstrapSyncStatus?: "idle" | "pending" | "error" | "success";
+  retryBootstrapSync?: () => void;
+}) {
   const repositories = useQuery({ queryKey: ["repositories"], queryFn: getRepositories });
   const repoIds = repositories.data?.map((repo) => repo.id) ?? [];
   const overview = useQuery({
@@ -62,7 +70,25 @@ export function Overview() {
                 </Link></li>
               ))}
             </ul>
-          ) : <EmptyState title="No authorized repositories" description="Sign-in and App access are separate. Review repository setup, then sync to confirm access." action={<Link className="inline-link" to="/repositories">Set up repositories →</Link>} />}
+          ) : (
+            <>
+              {bootstrapSyncStatus === "pending" && <p className="repository-bootstrap-status" role="status">Checking GitHub App access and synchronizing repositories…</p>}
+              {bootstrapSyncStatus === "error" && (
+                <div className="overview-onboarding-error" role="alert">
+                  <span>Automatic repository synchronization could not be completed. You can retry or connect repositories.</span>
+                  {retryBootstrapSync && <Button variant="quiet" onClick={retryBootstrapSync}>Retry sync</Button>}
+                </div>
+              )}
+              <EmptyState
+                title="No authorized repositories"
+                description="Sign-in and App access are separate. Connect the DocDrift GitHub App and choose all or selected repositories."
+                action={installationUrl
+                  ? <a className="button button-primary repository-connect-button" href={installationUrl}>Connect repositories on GitHub</a>
+                  : <span className="repository-config-note">GitHub App installation link is not configured.</span>}
+              />
+              <p className="overview-onboarding-manage"><Link className="inline-link" to="/repositories">Manage repositories and sync →</Link></p>
+            </>
+          )}
         </section>
 
         <section className="surface-panel" aria-labelledby="overview-runs-title">

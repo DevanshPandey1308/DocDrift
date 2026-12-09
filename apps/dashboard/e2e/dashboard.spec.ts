@@ -10,7 +10,8 @@ test("dashboard shell loads", async ({ page }) => {
 
 test("authenticated navigation remains available on a narrow viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.route("**/auth/session", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z" }) }));
+  await page.route("**/auth/session", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z", github_app_install_url: "https://github.com/apps/docdrift-test-app/installations/new" }) }));
+  await page.route("**/repositories/sync", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ synced_installations: 0, synced_repositories: 0 }) }));
   await page.route("**/repositories", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
   await page.goto("/");
   await page.getByRole("button", { name: "Open navigation" }).click();
@@ -27,9 +28,10 @@ test("sign out clears the workspace and protected navigation returns to welcome"
     status: signedIn ? 200 : 401,
     contentType: "application/json",
     body: JSON.stringify(signedIn
-      ? { github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z" }
+      ? { github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z", github_app_install_url: "https://github.com/apps/docdrift-test-app/installations/new" }
       : { detail: "Authentication required." }),
   }));
+  await page.route("**/repositories/sync", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ synced_installations: 0, synced_repositories: 0 }) }));
   await page.route("**/repositories", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
   await page.route("**/auth/logout", async (route) => {
     signedIn = false;
@@ -57,7 +59,8 @@ test("welcome and repository layouts avoid horizontal page overflow at target wi
 });
 
 test("shows verified correction previews and generates repository settings", async ({ page }) => {
-  await page.route("**/auth/session", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z" }) }));
+  await page.route("**/auth/session", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z", github_app_install_url: "https://github.com/apps/docdrift-test-app/installations/new" }) }));
+  await page.route("**/repositories/sync", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ synced_installations: 1, synced_repositories: 1 }) }));
   await page.route("http://localhost:8000/runs/31", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
     id: 31, repository_id: 12, pull_request_number: 48, head_sha: "a".repeat(40), base_sha: "b".repeat(40),
     status: "completed", publication_status: "published", created_at: "2026-10-19T10:00:00Z", findings_count: 1, false_count: 1, unverifiable_count: 0,

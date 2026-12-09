@@ -298,8 +298,18 @@ installation tokens to list inventories that overlap the user's accessible repos
 Installation IDs are discovered server-side; the browser cannot select one. The database upserts
 by GitHub's stable repository ID and updates renamed repository names. Dashboard results require
 both a current App installation inventory and live access for the signed-in user.
-Configure `DOCDRIFT_GITHUB_APP_ID` and `DOCDRIFT_GITHUB_APP_PRIVATE_KEY` in the API environment
-as well as the worker environment. This reuses the existing schema and requires no migration.
+Configure `DOCDRIFT_GITHUB_APP_ID`, `DOCDRIFT_GITHUB_APP_SLUG`, and
+`DOCDRIFT_GITHUB_APP_PRIVATE_KEY` in the API environment; the App ID and key are also required
+by the worker. The slug is public app configuration, not a secret. After OAuth login, the
+dashboard automatically calls `POST /repositories/sync` once for that authenticated user and
+refreshes the repository list. The persistent Connect / manage repositories action links to
+`https://github.com/apps/<slug>/installations/new`, where GitHub allows the user to select all
+repositories or only selected repositories. Configure the GitHub App Setup URL to the deployed
+dashboard's `/repositories` route and enable redirect on update. GitHub then returns the browser
+after installation changes. Leave “Request user authorization (OAuth) during installation” off
+so GitHub uses the Setup URL; users authorize the App separately through Continue with GitHub.
+DocDrift ignores any installation ID in the URL and rediscovers access using the current user
+session and server-side App credentials. This reuses the existing schema and requires no migration.
 Synchronization failures return an error and do not display a connected/success state; retrying
 the request is safe. The sync endpoint requires the existing session and CSRF token. GitHub events still do not reliably prove
 per-suggestion acceptance. Acceptance rate uses each suggestion's latest decision: accepted / (accepted + rejected).
@@ -310,15 +320,18 @@ suggestions has an unknown (`null`) rate. See
 [`docs/architecture.md`](docs/architecture.md#explicit-feedback-persistence) for the trust
 boundaries and dashboard prerequisites.
 
-For local OAuth, configure the separate DocDrift dashboard OAuth application credentials
-with callback `http://localhost:8000/auth/github/callback`,
+For local GitHub App user authorization, use the GitHub App's Client ID and Client secret
+for `DOCDRIFT_GITHUB_OAUTH_CLIENT_ID` and `DOCDRIFT_GITHUB_OAUTH_CLIENT_SECRET`, with callback
+`http://localhost:8000/auth/github/callback`,
 set the three OAuth/encryption variables above, and set `DOCDRIFT_DASHBOARD_COOKIE_SECURE=false`
 for localhost HTTP. Set `DOCDRIFT_DASHBOARD_ORIGIN` to the exact dashboard web origin (default
 `http://localhost:5173`); the API grants credentialed CORS only to that origin and redirects OAuth
 back to it. In production, set this to the dashboard's HTTPS origin, register the exact HTTPS callback, keep secure cookies enabled,
-and use a dedicated encryption key from the deployment secret store. OAuth scopes request `repo`
-and `read:org`; repository access is checked live against the signed-in user's OAuth token and the
-DocDrift installation record before each feedback read or write.
+and use a dedicated encryption key from the deployment secret store. The authorization request
+does not ask for classic OAuth scopes: GitHub App user tokens are bounded by the App's configured
+permissions and the signed-in user's access. Installation discovery uses GitHub's user-scoped
+`GET /user/installations` endpoint, then checks repository access against the authenticated user
+and the App installation before each protected dashboard read or feedback write.
 
 The React dashboard setup, API type generation, local development commands, and mock-test limits
 are documented in [`docs/dashboard.md`](docs/dashboard.md).

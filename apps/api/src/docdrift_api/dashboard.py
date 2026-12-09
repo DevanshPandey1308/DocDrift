@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import re
 import secrets
 import time
 from datetime import UTC, datetime, timedelta
@@ -40,7 +39,6 @@ SESSION_COOKIE = "docdrift_session"
 CSRF_COOKIE = "docdrift_csrf"
 SESSION_TTL = timedelta(hours=8)
 MAX_PAGE_SIZE = 100
-_REPOSITORY_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SAFE_GITHUB_OAUTH_ERRORS = frozenset(
     {
         "bad_verification_code",
@@ -92,6 +90,7 @@ class SessionResponse(BaseModel):
     github_login: str
     github_user_id: int
     expires_at: datetime
+    github_app_install_url: str | None
 
 
 class RepositoryResponse(BaseModel):
@@ -315,29 +314,21 @@ async def _authorized_repository(
         )
         if repo is None:
             raise HTTPException(404, "Resource not found.")
-        full_name = repo.full_name
         github_id = repo.github_repository_id
-    if not _REPOSITORY_NAME.fullmatch(full_name):
-        raise HTTPException(404, "Resource not found.")
+    settings: Settings = request.app.state.settings
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(5), follow_redirects=False) as client:
-            result = await client.get(
-                f"https://api.github.com/repos/{full_name}",
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-            )
-    except httpx.HTTPError:
+        authorized_installations = await GitHubInstallationClient(
+            settings.github_app_id,
+            settings.github_app_private_key,
+            client_factory=request.app.state.github_http_client_factory,
+        ).synchronize(token)
+    except GitHubInstallationSyncError:
         raise HTTPException(503, "Repository authorization could not be checked.") from None
-    if result.status_code != 200:
-        raise HTTPException(404, "Resource not found.")
-    try:
-        body = result.json()
-    except ValueError:
-        raise HTTPException(503, "Repository authorization could not be checked.") from None
-    if (
-        not isinstance(body, dict)
-        or body.get("id") != github_id
-        or not isinstance(body.get("full_name"), str)
-        or body["full_name"].casefold() != full_name.casefold()
+    if not any(
+        repository.github_repository_id == github_id
+        and repository.github_repository_id in installation.authorized_repository_ids
+        for installation in authorized_installations
+        for repository in installation.repositories
     ):
         raise HTTPException(404, "Resource not found.")
     return repo
@@ -353,6 +344,11 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
             github_login=record.github_login,
             github_user_id=record.github_user_id,
             expires_at=record.expires_at,
+            github_app_install_url=(
+                f"https://github.com/apps/{settings.github_app_slug}/installations/new"
+                if settings.github_app_slug
+                else None
+            ),
         )
 
     @router.get("/repositories", response_model=list[RepositoryResponse], tags=["dashboard"])
@@ -395,6 +391,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
             repository.github_repository_id: repository
             for installation in authorized_installations
             for repository in installation.repositories
+            if repository.github_repository_id in installation.authorized_repository_ids
         }
         async with factory() as session:
             rows = await session.scalars(
@@ -442,9 +439,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                 client_factory=request.app.state.github_http_client_factory,
             )
             installation_data = await client.synchronize(oauth_token)
-            repository_count = await persist_repository_sync(
-                session_factory, installation_data
-            )
+            await persist_repository_sync(session_factory, installation_data)
         except GitHubInstallationSyncError as error:
             logger.warning(
                 "dashboard_repository_sync_github_failed operation=%s upstream_status=%s",
@@ -469,7 +464,11 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
             ) from None
         return RepositorySyncResponse(
             synced_installations=len(installation_data),
-            synced_repositories=repository_count,
+            synced_repositories=len({
+                repository_id
+                for installation in installation_data
+                for repository_id in installation.authorized_repository_ids
+            }),
         )
 
     @router.get(
@@ -591,7 +590,11 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
         state = _state(settings, nonce, int(time.time()))
         response = RedirectResponse(
             "https://github.com/login/oauth/authorize?"
-            + urlencode({"client_id": settings.github_oauth_client_id, "redirect_uri": settings.dashboard_oauth_redirect_uri, "state": state, "scope": "repo read:org"}),
+            + urlencode({
+                "client_id": settings.github_oauth_client_id,
+                "redirect_uri": settings.dashboard_oauth_redirect_uri,
+                "state": state,
+            }),
             status_code=302,
         )
         state_cookie_path = _oauth_state_cookie_path(settings)
@@ -635,11 +638,19 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                         "redirect_uri": settings.dashboard_oauth_redirect_uri,
                     },
                 )
-            except httpx.HTTPError as error:
-                status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+            except httpx.HTTPError as upstream_error:
+                status = (
+                    upstream_error.response.status_code
+                    if isinstance(upstream_error, httpx.HTTPStatusError)
+                    else None
+                )
                 _log_oauth_callback_failure(
                     stage="token_exchange",
-                    reason="timeout" if isinstance(error, httpx.TimeoutException) else "request_failed",
+                    reason=(
+                        "timeout"
+                        if isinstance(upstream_error, httpx.TimeoutException)
+                        else "request_failed"
+                    ),
                     upstream_status=status,
                 )
                 return _oauth_frontend_redirect(settings, "failed")
@@ -687,11 +698,19 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                         "Accept": "application/vnd.github+json",
                     },
                 )
-            except httpx.HTTPError as error:
-                status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+            except httpx.HTTPError as identity_error:
+                status = (
+                    identity_error.response.status_code
+                    if isinstance(identity_error, httpx.HTTPStatusError)
+                    else None
+                )
                 _log_oauth_callback_failure(
                     stage="github_identity",
-                    reason="timeout" if isinstance(error, httpx.TimeoutException) else "request_failed",
+                    reason=(
+                        "timeout"
+                        if isinstance(identity_error, httpx.TimeoutException)
+                        else "request_failed"
+                    ),
                     upstream_status=status,
                 )
                 return _oauth_frontend_redirect(settings, "failed")
@@ -737,9 +756,9 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                     encrypted_access_token=_fernet(settings).encrypt(access_token.encode()).decode(),
                     csrf_token_hash=_digest(csrf_token), expires_at=datetime.now(UTC) + SESSION_TTL,
                 ))
-        except SQLAlchemyError as error:
+        except SQLAlchemyError as database_error:
             _log_oauth_callback_failure(
-                stage="session_persistence", reason=type(error).__name__
+                stage="session_persistence", reason=type(database_error).__name__
             )
             raise HTTPException(503, "Dashboard session could not be created.") from None
         response = RedirectResponse(settings.dashboard_origin.rstrip("/"), status_code=303)

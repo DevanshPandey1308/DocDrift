@@ -449,6 +449,8 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
+            /** Github App Install Url */
+            github_app_install_url: string | null;
         };
         /** SuggestionResponse */
         SuggestionResponse: {
@@ -574,6 +576,15 @@ export interface operations {
             };
             /** @description Missing or invalid signature. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookErrorResponse"];
+                };
+            };
+            /** @description Request body exceeds the supported size. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -750,9 +761,10 @@ export interface operations {
     };
     callback_auth_github_callback_get: {
         parameters: {
-            query: {
-                code: string;
-                state: string;
+            query?: {
+                code?: string | null;
+                state?: string | null;
+                error?: string | null;
             };
             header?: never;
             path?: never;

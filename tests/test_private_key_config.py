@@ -121,6 +121,7 @@ class GitHubAppPrivateKeyConfigTests(unittest.TestCase):
             "environment": "production",
             "github_webhook_secret": "w" * 40,
             "github_app_id": "123",
+            "github_app_slug": "docdrift-app",
             "github_app_private_key": self._pem,
             "database_url": "postgresql+asyncpg://user:pass@db.example/docdrift?sslmode=verify-full",
             "redis_url": "rediss://user:pass@redis.example:6380/0",
@@ -162,6 +163,20 @@ class GitHubAppPrivateKeyConfigTests(unittest.TestCase):
         message = str(raised.exception)
         self.assertIn("DOCDRIFT_DATABASE_URL", message)
         self.assertNotIn(secret_marker, message)
+
+    def test_github_app_slug_is_validated_and_worker_does_not_require_it(self) -> None:
+        with self.assertRaisesRegex(ValueError, "valid GitHub App slug"):
+            Settings(github_app_slug="https://github.com/apps/not-a-slug")
+        settings = Settings(
+            environment="production",
+            github_app_id="123",
+            github_app_private_key=self._pem,
+            database_url="postgresql+asyncpg://user:pass@db.example/docdrift?sslmode=verify-full",
+            redis_url="rediss://user:pass@redis.example:6380/0",
+        )
+        settings.validate_production_configuration(service="worker")
+        with self.assertRaisesRegex(ValueError, "DOCDRIFT_GITHUB_APP_SLUG"):
+            settings.validate_production_configuration(service="api")
 
     def test_worker_production_validation_does_not_require_dashboard_secrets(self) -> None:
         settings = Settings(

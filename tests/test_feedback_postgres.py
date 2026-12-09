@@ -11,6 +11,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from docdrift_api.config import Settings
 from docdrift_api.dashboard import _digest
 from docdrift_api.main import create_app
@@ -29,12 +31,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 class _GitHubResponse:
-    status_code = 200
+    def __init__(self, status_code: int, body: object) -> None:
+        self.status_code = status_code
+        self._body = body
 
-    def __init__(self, repository_id: int, full_name: str) -> None:
-        self._body = {"id": repository_id, "full_name": full_name}
-
-    def json(self) -> dict[str, object]:
+    def json(self) -> object:
         return self._body
 
 
@@ -51,8 +52,33 @@ class _GitHubClient:
     async def __aexit__(self, *_: object) -> None:
         return None
 
-    async def get(self, *_: object, **__: object) -> _GitHubResponse:
-        return _GitHubResponse(self.repository_id, self.full_name)
+    async def get(self, url: str, *_: object, **__: object) -> _GitHubResponse:
+        if url.endswith("/user/repos"):
+            return _GitHubResponse(200, [{
+                "id": self.repository_id,
+                "full_name": self.full_name,
+                "private": True,
+            }])
+        if url.endswith("/user/installations"):
+            return _GitHubResponse(200, {
+                "total_count": 1,
+                "installations": [{"id": self.repository_id + 1}],
+            })
+        if url.endswith("/installation/repositories"):
+            return _GitHubResponse(200, {
+                "total_count": 1,
+                "repositories": [{
+                    "id": self.repository_id,
+                    "full_name": self.full_name,
+                    "private": True,
+                }],
+            })
+        raise AssertionError(f"Unexpected GitHub GET: {url}")
+
+    async def post(self, url: str, *_: object, **__: object) -> _GitHubResponse:
+        if "/app/installations/" in url and url.endswith("/access_tokens"):
+            return _GitHubResponse(201, {"token": "isolated-installation-token"})
+        raise AssertionError(f"Unexpected GitHub POST: {url}")
 
 
 @unittest.skipUnless(os.getenv("DOCDRIFT_TEST_DATABASE_URL"), "requires an isolated PostgreSQL test database")
@@ -65,10 +91,18 @@ class FeedbackPostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.request_prefix = uuid4().hex
         self.repository_name = f"docdrift-test/feedback-{uuid4().hex}"
         self.github_repository_id = int(uuid4().int % 1_000_000_000_000)
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        app_private_key = private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        ).decode("ascii")
         self.app = create_app(Settings(
             database_url=self.database_url,
             dashboard_session_encryption_key=self.key,
             dashboard_cookie_secure=False,
+            github_app_id="123",
+            github_app_private_key=app_private_key,
         ))
         self.repository_id = 0
         self.run_id = 0
@@ -179,7 +213,7 @@ class FeedbackPostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
         return response.json()
 
     def _with_github_auth(self):
-        return patch("docdrift_api.dashboard.httpx.AsyncClient", _GitHubClient)
+        return patch.object(self.app.state, "github_http_client_factory", _GitHubClient)
 
     async def test_decision_transitions_repeats_pending_and_false_positive_metrics(self) -> None:
         with self._with_github_auth(), TestClient(self.app) as client:

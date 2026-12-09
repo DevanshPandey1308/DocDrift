@@ -49,6 +49,7 @@ class GitHubRepository:
 class GitHubInstallationRepositories:
     github_installation_id: int
     repositories: tuple[GitHubRepository, ...]
+    authorized_repository_ids: frozenset[int] = frozenset()
 
 
 class GitHubInstallationClient:
@@ -251,6 +252,8 @@ class GitHubInstallationClient:
         path: str,
         token: str,
         collection_name: str,
+        *,
+        operation: str,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         page = 1
@@ -264,11 +267,11 @@ class GitHubInstallationClient:
             self._raise_response(
                 response,
                 expected_status=200,
-                operation="installation_repositories",
+                operation=operation,
                 sensitive_values=(token,),
             )
             body = self._json_object(
-                response, operation="installation_repositories"
+                response, operation=operation
             )
             page_items = body.get(collection_name)
             total = body.get("total_count")
@@ -279,19 +282,19 @@ class GitHubInstallationClient:
                 or total < 0
             ):
                 raise GitHubInstallationSyncError(
-                    "GitHub returned an invalid response.", operation="installation_repositories"
+                    "GitHub returned an invalid response.", operation=operation
                 )
             if expected_total is None:
                 expected_total = total
             elif total != expected_total:
                 raise GitHubInstallationSyncError(
                     "GitHub results changed during synchronization.",
-                    operation="installation_repositories",
+                    operation=operation,
                 )
             if not all(isinstance(item, dict) for item in page_items):
                 raise GitHubInstallationSyncError(
                     "GitHub returned an invalid response.",
-                    operation="installation_repositories",
+                    operation=operation,
                 )
             items.extend(page_items)
             if len(items) == expected_total:
@@ -299,16 +302,19 @@ class GitHubInstallationClient:
             if len(items) > expected_total or not page_items or page >= 10_000:
                 raise GitHubInstallationSyncError(
                     "GitHub returned incomplete paginated results.",
-                    operation="installation_repositories",
+                    operation=operation,
                 )
             page += 1
 
-    async def _app_installation_ids(self, client: httpx.AsyncClient) -> list[int]:
-        installations = await self._paged_array(
+    async def _user_installation_ids(
+        self, client: httpx.AsyncClient, oauth_token: str
+    ) -> list[int]:
+        installations = await self._paged_collection(
             client,
-            "/app/installations",
-            self._app_jwt(),
-            operation="app_installations",
+            "/user/installations",
+            oauth_token,
+            "installations",
+            operation="user_installations",
         )
         ids: list[int] = []
         seen: set[int] = set()
@@ -321,7 +327,7 @@ class GitHubInstallationClient:
             ):
                 raise GitHubInstallationSyncError(
                     "GitHub returned an invalid installation response.",
-                    operation="app_installations",
+                    operation="user_installations",
                 )
             if installation_id not in seen:
                 seen.add(installation_id)
@@ -357,7 +363,7 @@ class GitHubInstallationClient:
         return result
 
     async def synchronize(self, oauth_token: str) -> tuple[GitHubInstallationRepositories, ...]:
-        """Sync every app installation the signed-in OAuth user is authorized to access."""
+        """Sync only installations GitHub exposes to the signed-in app user token."""
         if not self.app_id or not self.app_id.isdecimal() or not self.private_key:
             raise GitHubInstallationSyncError(
                 "GitHub App installation sync is not configured.",
@@ -377,7 +383,7 @@ class GitHubInstallationClient:
                 timeout=httpx.Timeout(10.0), follow_redirects=False, headers=_API_HEADERS
             ) as client:
                 user_repositories = await self._user_repositories(client, oauth_token)
-                installation_ids = await self._app_installation_ids(client)
+                installation_ids = await self._user_installation_ids(client, oauth_token)
                 results: list[GitHubInstallationRepositories] = []
                 for installation_id in installation_ids:
                     app_jwt = self._app_jwt()
@@ -405,6 +411,7 @@ class GitHubInstallationClient:
                         "/installation/repositories",
                         installation_token,
                         "repositories",
+                        operation="installation_repositories",
                     )
                     normalized: list[GitHubRepository] = []
                     seen_repositories: set[int] = set()
@@ -429,9 +436,18 @@ class GitHubInstallationClient:
                             continue
                         seen_repositories.add(repository_id)
                         normalized.append(GitHubRepository(repository_id, full_name, is_private))
-                    if any(repo.github_repository_id in user_repositories for repo in normalized):
+                    authorized_repository_ids = frozenset(
+                        repo.github_repository_id
+                        for repo in normalized
+                        if repo.github_repository_id in user_repositories
+                    )
+                    if authorized_repository_ids:
                         results.append(
-                            GitHubInstallationRepositories(installation_id, tuple(normalized))
+                            GitHubInstallationRepositories(
+                                installation_id,
+                                tuple(normalized),
+                                authorized_repository_ids,
+                            )
                         )
                 return tuple(results)
         except GitHubInstallationSyncError:

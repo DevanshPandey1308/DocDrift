@@ -39,6 +39,9 @@ class _Session:
     def add(self, record: DashboardSession) -> None:
         self.records.append(record)
 
+    async def scalar(self, _statement: object) -> DashboardSession | None:
+        return self.records[-1] if self.records else None
+
 
 class _LogoutSession:
     def __init__(self, record: DashboardSession | None) -> None:
@@ -75,6 +78,7 @@ class GitHubOAuthCallbackTests(unittest.TestCase):
         return Settings(
             github_oauth_client_id="client-id",
             github_oauth_client_secret="oauth-client-secret-for-test",
+            github_app_slug="docdrift-test-app",
             dashboard_session_encryption_key=self.encryption_key,
             dashboard_oauth_redirect_uri="http://localhost:8000/auth/github/callback",
             dashboard_origin="http://localhost:5173",
@@ -97,7 +101,9 @@ class GitHubOAuthCallbackTests(unittest.TestCase):
 
     def callback(self, client: TestClient, *, code: str = "sensitive-authorization-code"):
         login = client.get("/auth/github/login")
-        state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+        authorization = parse_qs(urlsplit(login.headers["location"]).query)
+        self.assertNotIn("scope", authorization)
+        state = authorization["state"][0]
         return client.get("/auth/github/callback", params={"code": code, "state": state}), state
 
     def test_successful_exchange_identity_and_session_creation(self) -> None:
@@ -108,18 +114,23 @@ class GitHubOAuthCallbackTests(unittest.TestCase):
 
         with self.client(handler) as client:
             response, _ = self.callback(client)
-
-        self.assertEqual(response.status_code, 303)
-        self.assertEqual(len(self.requests), 2)
-        self.assertEqual(self.records[0].github_user_id, 123)
-        self.assertEqual(self.records[0].github_login, "maintainer")
-        self.assertEqual(
-            Fernet(self.encryption_key.encode()).decrypt(
-                self.records[0].encrypted_access_token.encode()
-            ),
-            b"sensitive-oauth-access-token",
-        )
-        self.assertIn("docdrift_session", response.headers["set-cookie"])
+            self.assertEqual(response.status_code, 303)
+            self.assertEqual(len(self.requests), 2)
+            self.assertEqual(self.records[0].github_user_id, 123)
+            self.assertEqual(self.records[0].github_login, "maintainer")
+            self.assertEqual(
+                Fernet(self.encryption_key.encode()).decrypt(
+                    self.records[0].encrypted_access_token.encode()
+                ),
+                b"sensitive-oauth-access-token",
+            )
+            self.assertIn("docdrift_session", response.headers["set-cookie"])
+            session_response = client.get("/auth/session")
+            self.assertEqual(session_response.status_code, 200)
+            self.assertEqual(
+                session_response.json()["github_app_install_url"],
+                "https://github.com/apps/docdrift-test-app/installations/new",
+            )
 
     def test_token_exchange_failure_logs_safe_stage_and_redacts_values(self) -> None:
         def handler(_request: httpx.Request) -> httpx.Response:
@@ -149,6 +160,22 @@ class GitHubOAuthCallbackTests(unittest.TestCase):
             state,
         ):
             self.assertNotIn(sensitive, "\n".join(logs.output))
+        self.assertEqual(self.records, [])
+
+    def test_token_exchange_transport_failure_returns_safe_recovery_redirect(self) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("sensitive transport detail")
+
+        with (
+            self.client(handler) as client,
+            self.assertLogs("docdrift_api.dashboard", level="WARNING") as logs,
+        ):
+            response, _ = self.callback(client)
+
+        self.assertEqual(response.status_code, 303)
+        self.assertIn("stage=token_exchange", logs.output[0])
+        self.assertIn("reason=request_failed", logs.output[0])
+        self.assertNotIn("sensitive transport detail", logs.output[0])
         self.assertEqual(self.records, [])
 
     def test_identity_failure_is_distinguished_from_token_exchange(self) -> None:

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { ApiError, getSession, logout } from "./api/client";
+import { ApiError, getSession, logout, syncRepositories } from "./api/client";
 import { AppShell, WelcomePage } from "./components/AppShell";
 import { ErrorPanel, LoadingState } from "./components/ui";
 import { Overview } from "./screens/Overview";
@@ -15,6 +15,13 @@ export default function App() {
   const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
+  const repositoryBootstrap = useQuery({
+    queryKey: ["repository-bootstrap-sync", session.data?.github_user_id],
+    queryFn: syncRepositories,
+    enabled: session.isSuccess && !signedOut,
+    retry: false,
+    staleTime: Infinity,
+  });
   useEffect(() => {
     const handleUnauthorized = () => {
       void queryClient.cancelQueries();
@@ -26,6 +33,11 @@ export default function App() {
     window.addEventListener("docdrift:unauthorized", handleUnauthorized);
     return () => window.removeEventListener("docdrift:unauthorized", handleUnauthorized);
   }, [location.pathname, location.search, navigate, queryClient]);
+  useEffect(() => {
+    if (repositoryBootstrap.isSuccess && !signedOut) {
+      void queryClient.invalidateQueries({ queryKey: ["repositories"] });
+    }
+  }, [queryClient, repositoryBootstrap.dataUpdatedAt, repositoryBootstrap.isSuccess, signedOut]);
   const signOut = useMutation({
     mutationFn: logout,
     onSuccess: () => {
@@ -56,8 +68,17 @@ export default function App() {
         : undefined}
     >
       <Routes>
-        <Route path="/" element={<Overview />} />
-        <Route path="/repositories" element={<Repositories />} />
+        <Route path="/" element={<Overview
+          installationUrl={session.data.github_app_install_url}
+          bootstrapSyncStatus={repositoryBootstrap.isPending ? "pending" : repositoryBootstrap.isError ? "error" : "success"}
+          retryBootstrapSync={() => { void repositoryBootstrap.refetch(); }}
+        />} />
+        <Route path="/repositories" element={<Repositories
+          installationUrl={session.data.github_app_install_url}
+          bootstrapSyncStatus={repositoryBootstrap.isPending ? "pending" : repositoryBootstrap.isError ? "error" : "success"}
+          bootstrapSyncResult={repositoryBootstrap.data}
+          retryBootstrapSync={() => { void repositoryBootstrap.refetch(); }}
+        />} />
         <Route path="/repositories/:repositoryId" element={<RepositoryPage />} />
         <Route path="/runs/:runId" element={<RunPage />} />
         <Route path="/settings" element={<SettingsPage />} />

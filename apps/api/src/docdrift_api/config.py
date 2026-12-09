@@ -82,6 +82,7 @@ class Settings:
     environment: str = "development"
     github_webhook_secret: str | None = field(default=None, repr=False)
     github_app_id: str | None = None
+    github_app_slug: str | None = None
     github_app_private_key: str | None = field(default=None, repr=False)
     database_url: str | None = field(default=None, repr=False)
     redis_url: str | None = field(default=None, repr=False)
@@ -104,6 +105,10 @@ class Settings:
     def __post_init__(self) -> None:
         if self.environment not in {"development", "test", "production"}:
             raise ValueError("DOCDRIFT_ENVIRONMENT must be development, test, or production.")
+        if self.github_app_slug is not None and not re.fullmatch(
+            r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,98}[A-Za-z0-9])?", self.github_app_slug
+        ):
+            raise ValueError("DOCDRIFT_GITHUB_APP_SLUG must be a valid GitHub App slug.")
         if self.llm_provider not in {"anthropic", "ollama"}:
             raise ValueError("DOCDRIFT_LLM_PROVIDER must be 'anthropic' or 'ollama'.")
         if self.llm_provider == "ollama":
@@ -157,6 +162,7 @@ class Settings:
         if service == "api":
             required.update(
                 {
+                    "DOCDRIFT_GITHUB_APP_SLUG": self.github_app_slug,
                     "DOCDRIFT_GITHUB_WEBHOOK_SECRET": self.github_webhook_secret,
                     "DOCDRIFT_GITHUB_OAUTH_CLIENT_ID": self.github_oauth_client_id,
                     "DOCDRIFT_GITHUB_OAUTH_CLIENT_SECRET": self.github_oauth_client_secret,
@@ -218,6 +224,7 @@ class Settings:
         """Build settings from supported environment variables."""
         webhook_secret = os.getenv("DOCDRIFT_GITHUB_WEBHOOK_SECRET")
         app_id = os.getenv("DOCDRIFT_GITHUB_APP_ID")
+        app_slug = os.getenv("DOCDRIFT_GITHUB_APP_SLUG")
         app_private_key = _github_app_private_key_from_env()
         database_url = os.getenv("DOCDRIFT_DATABASE_URL")
         redis_url = os.getenv("DOCDRIFT_REDIS_URL")
@@ -239,6 +246,7 @@ class Settings:
             if webhook_secret and webhook_secret.strip()
             else None,
             github_app_id=app_id.strip() if app_id and app_id.strip() else None,
+            github_app_slug=app_slug.strip() if app_slug and app_slug.strip() else None,
             github_app_private_key=app_private_key,
             database_url=database_url.strip() if database_url and database_url.strip() else None,
             redis_url=redis_url.strip() if redis_url and redis_url.strip() else None,

@@ -5,7 +5,17 @@ import { ApiError, getRepositories, getRuns, syncRepositories } from "../api/cli
 import { Breadcrumbs, Button, EmptyState, ErrorPanel, FeedbackMessage, LoadingState, PageHeader, StatusBadge } from "../components/ui";
 import { formatDate } from "../utils/date";
 
-export function Repositories() {
+export function Repositories({
+  installationUrl,
+  bootstrapSyncStatus = "idle",
+  bootstrapSyncResult,
+  retryBootstrapSync,
+}: {
+  installationUrl?: string | null;
+  bootstrapSyncStatus?: "idle" | "pending" | "error" | "success";
+  bootstrapSyncResult?: { synced_installations: number; synced_repositories: number };
+  retryBootstrapSync?: () => void;
+}) {
   const [search, setSearch] = useState("");
   const queryClient = useQueryClient();
   const repositories = useQuery({ queryKey: ["repositories"], queryFn: getRepositories });
@@ -31,10 +41,24 @@ export function Repositories() {
     <>
       <PageHeader eyebrow="Your workspace" title="Repositories" description="Repositories authorized for your GitHub account and the DocDrift installation." />
       <div className="repository-sync-action">
-        <Button variant="primary" disabled={sync.isPending} onClick={() => sync.mutate()}>
+        {installationUrl ? (
+          <a className="button button-secondary" href={installationUrl}>
+            Connect / manage repositories
+          </a>
+        ) : (
+          <span className="repository-config-note">GitHub App installation link is not configured.</span>
+        )}
+        <Button variant="primary" disabled={sync.isPending || bootstrapSyncStatus === "pending"} onClick={() => sync.mutate()}>
           {sync.isPending ? "Synchronizing…" : "Sync repositories"}
         </Button>
       </div>
+      {bootstrapSyncStatus === "pending" && <p className="repository-bootstrap-status" role="status">Checking your GitHub App installations and synchronizing authorized repositories…</p>}
+      {bootstrapSyncStatus === "error" && (
+        <div className="repository-bootstrap-error" role="alert">
+          <span>Automatic repository synchronization could not be completed. Your workspace is still available; retry when GitHub is reachable.</span>
+          {retryBootstrapSync && <Button variant="quiet" onClick={retryBootstrapSync}>Retry automatic sync</Button>}
+        </div>
+      )}
       <FeedbackMessage success={resultMessage} error={sync.isError ? syncError : undefined} />
       {repositories.isSuccess && repositories.data.length > 0 && (
         <div className="repository-tools">
@@ -64,16 +88,27 @@ export function Repositories() {
               <p className="eyebrow">First-time setup</p>
               <h2 id="repository-onboarding-title">Connect a repository to get started</h2>
               <p>GitHub sign-in confirms your account. The DocDrift GitHub App separately needs access to the repositories you want analyzed.</p>
+              {!sync.data && bootstrapSyncStatus === "success" && bootstrapSyncResult && (
+                <p className="onboarding-note" role="status">
+                  {bootstrapSyncResult.synced_repositories > 0
+                    ? "Synchronization completed. Refreshing the authorized repository list…"
+                    : "No repositories are currently available to both your GitHub account and the DocDrift App. Install or update the App and select the repositories to connect."}
+                </p>
+              )}
+              {installationUrl ? (
+                <a className="button button-primary repository-connect-button" href={installationUrl}>
+                  Connect repositories on GitHub
+                </a>
+              ) : (
+                <FeedbackMessage error="The GitHub App installation URL is not configured. Set DOCDRIFT_GITHUB_APP_SLUG in the API environment." />
+              )}
               <ol className="onboarding-steps">
-                <li><strong>Install or configure the DocDrift GitHub App.</strong> Select the repositories it may access.</li>
+                <li><strong>Install or configure the DocDrift GitHub App.</strong> GitHub lets you choose all repositories or selected repositories.</li>
                 <li><strong>Confirm your GitHub account has access</strong> to those repositories.</li>
-                <li><strong>Sync repositories</strong> here to refresh the authorized list.</li>
+                <li><strong>Return to DocDrift.</strong> The authorized repository list synchronizes automatically; manual sync remains available above.</li>
                 <li><strong>Open or update a pull request</strong> in a connected repository to start analysis.</li>
               </ol>
               <p className="onboarding-note">A repository appears here only after GitHub confirms access through both your account and the DocDrift App.</p>
-              <a className="inline-link external-link" href="https://github.com/settings/installations" target="_blank" rel="noreferrer">
-                Manage installed GitHub Apps <span aria-hidden="true">↗</span>
-              </a>
             </section>
           )}
     </>

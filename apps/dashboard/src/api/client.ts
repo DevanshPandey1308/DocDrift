@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-const SessionSchema = z.object({ github_login: z.string(), github_user_id: z.number(), expires_at: z.string() });
+const SessionSchema = z.object({ github_login: z.string(), github_user_id: z.number(), expires_at: z.string(), github_app_install_url: z.string().url().nullable() });
 const RepositorySchema = z.object({ id: z.number(), full_name: z.string() });
 const RepositorySyncSchema = z.object({ synced_installations: z.number(), synced_repositories: z.number() });
 const RunSchema = z.object({

@@ -9,6 +9,7 @@ import { API, detail } from "./test/handlers";
 import { server } from "./test/server";
 
 function mount(path = "/") {
+  document.cookie = "docdrift_csrf=test-token; path=/";
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[path]}><App /><LocationProbe /></MemoryRouter></QueryClientProvider>);
   return { ...view, queryClient };
@@ -47,7 +48,7 @@ describe("dashboard", () => {
   it("shows progress while the session check is pending", async () => {
     server.use(http.get(`${API}/auth/session`, async () => {
       await delay(120);
-      return HttpResponse.json({ github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z" });
+      return HttpResponse.json({ github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z", github_app_install_url: "https://github.com/apps/docdrift-test-app/installations/new" });
     }));
     mount();
     expect(screen.getByRole("status")).toHaveTextContent(/checking github session/i);
@@ -151,7 +152,38 @@ describe("dashboard", () => {
     server.use(http.get(`${API}/repositories`, () => HttpResponse.json([])));
     mount("/repositories");
     expect(await screen.findByRole("heading", { name: "Connect a repository to get started" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /manage installed github apps/i })).toHaveAttribute("href", "https://github.com/settings/installations");
+    expect(screen.getByRole("link", { name: /connect repositories on github/i })).toHaveAttribute("href", "https://github.com/apps/docdrift-test-app/installations/new");
+  });
+
+  it("automatically synchronizes repositories after authentication and opens the App installation flow", async () => {
+    const calls: Request[] = [];
+    server.use(http.post(`${API}/repositories/sync`, ({ request }) => {
+      calls.push(request);
+      expect(request.headers.get("X-CSRF-Token")).toBe("test-token");
+      return HttpResponse.json({ synced_installations: 2, synced_repositories: 3 });
+    }));
+    mount("/repositories?setup_action=install&installation_id=untrusted");
+    expect(await screen.findByText("octo/example")).toBeInTheDocument();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].url).toBe(`${API}/repositories/sync`);
+    expect(calls[0].url).not.toContain("untrusted");
+    expect(screen.getByRole("link", { name: /connect \/ manage repositories/i })).toHaveAttribute("href", "https://github.com/apps/docdrift-test-app/installations/new");
+  });
+
+  it("shows a direct GitHub App connect action on the post-login overview", async () => {
+    server.use(http.get(`${API}/repositories`, () => HttpResponse.json([])));
+    mount("/");
+    expect(await screen.findByRole("link", { name: "Connect repositories on GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/apps/docdrift-test-app/installations/new",
+    );
+  });
+
+  it("shows recoverable feedback when automatic synchronization fails", async () => {
+    server.use(http.post(`${API}/repositories/sync`, () => HttpResponse.json({ detail: "Repository synchronization failed." }, { status: 503 })));
+    mount("/repositories");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/automatic repository synchronization could not be completed/i);
+    expect(screen.getByRole("button", { name: "Retry automatic sync" })).toBeEnabled();
   });
 
   it("filters the repository list by owner or repository name", async () => {
@@ -206,7 +238,7 @@ describe("dashboard", () => {
     const user = userEvent.setup();
     mount("/repositories");
     await user.click(await screen.findByRole("button", { name: "Sync repositories" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/repository synchronization failed/i);
+    expect(await screen.findByText("Repository synchronization failed. Please retry in a moment.")).toBeInTheDocument();
     expect(screen.queryByText(/synchronization complete/i)).not.toBeInTheDocument();
   });
 
@@ -221,7 +253,8 @@ describe("dashboard", () => {
     expect(screen.queryByText("octocat")).not.toBeInTheDocument();
     await waitFor(() => {
       expect(view.queryClient.getQueryData(["session"])).toBeUndefined();
-      expect(view.queryClient.getQueryCache().getAll().filter((query) => query.queryKey[0] !== "session")).toHaveLength(0);
+      expect(view.queryClient.getQueryCache().getAll()
+        .filter((query) => query.queryKey[0] !== "session" && query.state.data !== undefined)).toHaveLength(0);
     });
     expect(screen.getByTestId("current-path")).toHaveTextContent("/");
   });
