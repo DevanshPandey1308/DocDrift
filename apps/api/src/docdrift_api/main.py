@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, MutableMapping
 from contextlib import asynccontextmanager
+from typing import Any
 
 import httpx
 from arq.connections import ArqRedis
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.requests import Request
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.ext.asyncio.engine import AsyncEngine
+from starlette.middleware.base import RequestResponseEndpoint
 
 from .config import Settings
 from .dashboard import create_dashboard_router
@@ -18,6 +22,13 @@ from .database import create_session_factory, dispose_engine
 from .queue import close_queue_pool, create_queue_pool
 from .routes import create_health_router
 from .webhooks import create_webhook_router
+
+
+def _redact_oauth_callback_query(scope: MutableMapping[str, Any]) -> None:
+    """Prevent authorization codes and OAuth state from reaching Uvicorn access logs."""
+    path = scope.get("path")
+    if isinstance(path, str) and path.endswith("/auth/github/callback"):
+        scope["query_string"] = b""
 
 
 def create_app(
@@ -53,6 +64,15 @@ def create_app(
                 await dispose_engine(engine)
 
     application = FastAPI(title=app_settings.title, version=app_settings.version, lifespan=lifespan)
+
+    @application.middleware("http")
+    async def redact_oauth_callback_access_log(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        response = await call_next(request)
+        _redact_oauth_callback_query(request.scope)
+        return response
+
     application.add_middleware(
         CORSMiddleware,
         allow_origins=[app_settings.dashboard_origin.rstrip("/")],

@@ -41,6 +41,15 @@ CSRF_COOKIE = "docdrift_csrf"
 SESSION_TTL = timedelta(hours=8)
 MAX_PAGE_SIZE = 100
 _REPOSITORY_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_SAFE_GITHUB_OAUTH_ERRORS = frozenset(
+    {
+        "bad_verification_code",
+        "incorrect_client_credentials",
+        "redirect_uri_mismatch",
+        "application_suspended",
+        "unsupported_grant_type",
+    }
+)
 logger = logging.getLogger(__name__)
 
 
@@ -188,6 +197,18 @@ def _oauth_state_cookie_path(settings: Settings) -> str:
     callback_path = urlsplit(settings.dashboard_oauth_redirect_uri).path.rstrip("/")
     parent = callback_path.rsplit("/", 1)[0]
     return parent or "/"
+
+
+def _log_oauth_callback_failure(
+    *, stage: str, reason: str, upstream_status: int | None = None
+) -> None:
+    """Log fixed diagnostic labels and status only, never request secrets."""
+    logger.warning(
+        "oauth_callback_failed stage=%s reason=%s upstream_status=%s",
+        stage,
+        reason,
+        upstream_status,
+    )
 
 
 def _configured(settings: Settings) -> bool:
@@ -553,51 +574,128 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
             not hmac.compare_digest(cookie_state.encode("utf-8"), state.encode("utf-8"))
             or not _valid_state(settings, state)
         ):
+            _log_oauth_callback_failure(stage="state_validation", reason="invalid_or_expired")
             raise HTTPException(400, "OAuth state validation failed.")
-        try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(5), follow_redirects=False) as client:
+        client_factory = request.app.state.github_http_client_factory
+        async with client_factory(timeout=httpx.Timeout(5), follow_redirects=False) as client:
+            try:
                 token_result = await client.post(
                     "https://github.com/login/oauth/access_token",
                     headers={"Accept": "application/json"},
-                    json={"client_id": settings.github_oauth_client_id,
-                          "client_secret": settings.github_oauth_client_secret, "code": code,
-                          "redirect_uri": settings.dashboard_oauth_redirect_uri},
+                    json={
+                        "client_id": settings.github_oauth_client_id,
+                        "client_secret": settings.github_oauth_client_secret,
+                        "code": code,
+                        "redirect_uri": settings.dashboard_oauth_redirect_uri,
+                    },
                 )
-                token_result.raise_for_status()
+            except httpx.HTTPError as error:
+                status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+                _log_oauth_callback_failure(
+                    stage="token_exchange",
+                    reason="timeout" if isinstance(error, httpx.TimeoutException) else "request_failed",
+                    upstream_status=status,
+                )
+                raise HTTPException(401, "GitHub authentication failed.") from None
+            token_status = token_result.status_code
+            if not 200 <= token_status < 300:
+                _log_oauth_callback_failure(
+                    stage="token_exchange", reason="http_error", upstream_status=token_status
+                )
+                raise HTTPException(401, "GitHub authentication failed.")
+            try:
                 token_body = token_result.json()
-                access_token = token_body.get("access_token") if isinstance(token_body, dict) else None
-                if not isinstance(access_token, str) or not access_token:
-                    raise ValueError("OAuth token missing")
+            except (ValueError, TypeError):
+                _log_oauth_callback_failure(
+                    stage="token_exchange", reason="invalid_json", upstream_status=token_status
+                )
+                raise HTTPException(401, "GitHub authentication failed.") from None
+            if not isinstance(token_body, dict):
+                _log_oauth_callback_failure(
+                    stage="token_exchange", reason="invalid_response", upstream_status=token_status
+                )
+                raise HTTPException(401, "GitHub authentication failed.")
+            provider_error = token_body.get("error")
+            if isinstance(provider_error, str):
+                safe_error = (
+                    provider_error
+                    if provider_error in _SAFE_GITHUB_OAUTH_ERRORS
+                    else "provider_rejected_request"
+                )
+                _log_oauth_callback_failure(
+                    stage="token_exchange", reason=safe_error, upstream_status=token_status
+                )
+                raise HTTPException(401, "GitHub authentication failed.")
+            access_token = token_body.get("access_token")
+            if not isinstance(access_token, str) or not access_token:
+                _log_oauth_callback_failure(
+                    stage="token_exchange", reason="access_token_missing", upstream_status=token_status
+                )
+                raise HTTPException(401, "GitHub authentication failed.")
+
+            try:
                 identity = await client.get(
                     "https://api.github.com/user",
-                    headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Accept": "application/vnd.github+json",
+                    },
                 )
-                identity.raise_for_status()
+            except httpx.HTTPError as error:
+                status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+                _log_oauth_callback_failure(
+                    stage="github_identity",
+                    reason="timeout" if isinstance(error, httpx.TimeoutException) else "request_failed",
+                    upstream_status=status,
+                )
+                raise HTTPException(401, "GitHub authentication failed.") from None
+            identity_status = identity.status_code
+            if not 200 <= identity_status < 300:
+                _log_oauth_callback_failure(
+                    stage="github_identity", reason="http_error", upstream_status=identity_status
+                )
+                raise HTTPException(401, "GitHub authentication failed.")
+            try:
                 user = identity.json()
-                if not isinstance(user, dict):
-                    raise TypeError("Invalid GitHub identity")
-                user_id, login_name = user.get("id"), user.get("login")
-                if (
-                    isinstance(user_id, bool)
-                    or not isinstance(user_id, int)
-                    or user_id < 1
-                    or not isinstance(login_name, str)
-                    or not login_name
-                    or len(login_name) > 255
-                ):
-                    raise ValueError("Invalid GitHub identity")
-        except (httpx.HTTPError, ValueError, TypeError):
-            raise HTTPException(401, "GitHub authentication failed.") from None
+            except (ValueError, TypeError):
+                _log_oauth_callback_failure(
+                    stage="github_identity", reason="invalid_json", upstream_status=identity_status
+                )
+                raise HTTPException(401, "GitHub authentication failed.") from None
+            if not isinstance(user, dict):
+                _log_oauth_callback_failure(
+                    stage="github_identity", reason="invalid_response", upstream_status=identity_status
+                )
+                raise HTTPException(401, "GitHub authentication failed.")
+            user_id, login_name = user.get("id"), user.get("login")
+            if (
+                isinstance(user_id, bool)
+                or not isinstance(user_id, int)
+                or user_id < 1
+                or not isinstance(login_name, str)
+                or not login_name
+                or len(login_name) > 255
+            ):
+                _log_oauth_callback_failure(
+                    stage="github_identity", reason="invalid_identity", upstream_status=identity_status
+                )
+                raise HTTPException(401, "GitHub authentication failed.")
         factory = request.app.state.session_factory
         if factory is None:
             raise HTTPException(503, "Database is unavailable.")
         session_token, csrf_token = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
-        async with factory() as session, session.begin():
-            session.add(DashboardSession(
-                token_hash=_digest(session_token), github_user_id=user_id, github_login=login_name,
-                encrypted_access_token=_fernet(settings).encrypt(access_token.encode()).decode(),
-                csrf_token_hash=_digest(csrf_token), expires_at=datetime.now(UTC) + SESSION_TTL,
-            ))
+        try:
+            async with factory() as session, session.begin():
+                session.add(DashboardSession(
+                    token_hash=_digest(session_token), github_user_id=user_id, github_login=login_name,
+                    encrypted_access_token=_fernet(settings).encrypt(access_token.encode()).decode(),
+                    csrf_token_hash=_digest(csrf_token), expires_at=datetime.now(UTC) + SESSION_TTL,
+                ))
+        except SQLAlchemyError as error:
+            _log_oauth_callback_failure(
+                stage="session_persistence", reason=type(error).__name__
+            )
+            raise HTTPException(503, "Dashboard session could not be created.") from None
         response = RedirectResponse(settings.dashboard_origin.rstrip("/"), status_code=303)
         response.delete_cookie("docdrift_oauth_state", path=_oauth_state_cookie_path(settings))
         response.set_cookie(SESSION_COOKIE, session_token, max_age=int(SESSION_TTL.total_seconds()),
