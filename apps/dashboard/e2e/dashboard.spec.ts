@@ -16,7 +16,7 @@ test("authenticated navigation remains available on a narrow viewport", async ({
   await page.goto("/");
   await page.getByRole("button", { name: "Open navigation" }).click();
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
-  await page.getByRole("link", { name: "Repositories" }).click();
+  await page.getByRole("link", { name: "Repositories", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Repositories", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Connect a repository to get started" })).toBeVisible();
 });
@@ -38,10 +38,10 @@ test("sign out clears the workspace and protected navigation returns to welcome"
     await route.fulfill({ status: 204, body: "" });
   });
   await page.goto("/");
-  await expect(page.getByText("octocat", { exact: true })).toBeVisible();
+  await expect(page.getByTitle("octocat")).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Welcome to DocDrift" })).toBeVisible();
-  await expect(page.getByText("octocat", { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle("octocat")).toHaveCount(0);
   await page.goto("/settings");
   await expect(page).toHaveURL(/127\.0\.0\.1:5173\/$/);
   await expect(page.getByRole("button", { name: /continue with github/i })).toBeVisible();

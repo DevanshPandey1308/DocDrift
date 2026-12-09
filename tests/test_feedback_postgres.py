@@ -22,6 +22,7 @@ from docdrift_api.models import (
     Installation,
     PublishedSuggestion,
     Repository,
+    RepositoryConnection,
     Run,
     RunStatus,
 )
@@ -146,6 +147,10 @@ class FeedbackPostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             session.add(run)
             session.add(finding)
             await session.flush()
+            session.add(RepositoryConnection(
+                github_user_id=900001,
+                repository_id=repository.id,
+            ))
             for index in range(3):
                 session.add(PublishedSuggestion(
                     finding_id=finding.id,
