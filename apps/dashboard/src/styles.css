@@ -201,7 +201,6 @@ a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visib
 .welcome-page { width: min(100%, 1360px); min-height: 100vh; margin: 0 auto; padding: var(--space-5) clamp(18px, 5vw, 72px) var(--space-4); }
 .welcome-header, .welcome-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .welcome-header { padding-bottom: var(--space-4); border-bottom: 1px solid var(--color-border); }
-.welcome-nav-link { color: var(--color-text-secondary); font-size: 12px; font-weight: 600; }
 .welcome-content { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(310px, .7fr); align-items: center; gap: clamp(32px, 7vw, 96px); padding: clamp(48px, 9vh, 96px) 0; }
 .welcome-intro { min-width: 0; }
 .welcome-intro > .eyebrow { margin-bottom: var(--space-3); }

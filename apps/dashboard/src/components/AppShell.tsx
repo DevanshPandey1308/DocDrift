@@ -107,14 +107,13 @@ export function WelcomePage() {
     <main className="welcome-page">
       <header className="welcome-header">
         <Brand />
-        <a className="welcome-nav-link" href="#features">How it works</a>
       </header>
       <section className="welcome-content" aria-labelledby="welcome-title">
         <div className="welcome-intro">
           <p className="eyebrow">Documentation intelligence for engineering teams</p>
           <h1 id="welcome-title">Documentation that keeps up with your code.</h1>
           <p className="welcome-description">Detect documentation drift, verify claims against source code and review evidence-backed corrections directly on GitHub.</p>
-          <div className="welcome-features" id="features">
+          <div className="welcome-features">
             {features.map((feature, index) => (
               <article className="welcome-feature" key={feature.title}>
                 <span aria-hidden="true" className="feature-number">0{index + 1}</span>

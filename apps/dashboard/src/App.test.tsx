@@ -25,6 +25,8 @@ describe("dashboard", () => {
     server.use(http.get(`${API}/auth/session`, () => HttpResponse.json({ detail: "Authentication required." }, { status: 401 })));
     mount();
     expect(await screen.findByRole("button", { name: /continue with github/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "How it works" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "DocDrift home" })).toHaveLength(2);
     expect(screen.getByRole("heading", { name: "Documentation that keeps up with your code." })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Detect drift" })).toBeInTheDocument();
     expect(screen.queryByText("octo/example")).not.toBeInTheDocument();

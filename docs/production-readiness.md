@@ -59,7 +59,7 @@ Protect and encrypt the dump at rest, restrict retention/access, and delete temp
 
 Free-tier availability, quotas, terms, and idling behavior change. Recheck official plan pages before selecting providers:
 
-- Railway Free currently allows up to three services and gives $1 monthly usage credit; services can sleep. An always-polling worker may remain active and consume credit, and this app's four roles (API, worker, PostgreSQL, Redis-compatible queue) exceed the three-service cap if colocated.
+- Railway Free currently includes $5 of monthly usage credit with no credit card, up from $1 as of 2026-12-04. It permits up to three services, each capped at 0.5 GB RAM. Free services sleep after 5–10 minutes without outbound traffic, but a worker polling a queue keeps itself awake and consumes the same finite resource allowance. DocDrift has four service roles (API, worker, PostgreSQL, Redis-compatible queue), so all four cannot be hosted in one Railway Free project. The $5 recurring allowance is distinct from Railway's one-time $5 trial credit and does not provide an always-on or production availability guarantee.
 - Neon offers a PostgreSQL free tier, but compute-hours, storage, and idling limits mean it is suited to evaluation rather than a production durability promise.
 - Aiven documents a free Valkey tier with limited capacity and no production SLA. Validate ARQ/Valkey compatibility and TLS connectivity against the selected service before relying on it.
 - Vercel Hobby is for personal, non-commercial projects. Confirm eligibility for DocDrift's intended use; use an appropriate plan if the project is commercial.
