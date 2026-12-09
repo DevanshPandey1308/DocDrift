@@ -7,7 +7,11 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
 DEFAULT_TITLE = "DocDrift API"
 DEFAULT_VERSION = "0.1.0"
@@ -75,6 +79,7 @@ class Settings:
 
     title: str = DEFAULT_TITLE
     version: str = DEFAULT_VERSION
+    environment: str = "development"
     github_webhook_secret: str | None = field(default=None, repr=False)
     github_app_id: str | None = None
     github_app_private_key: str | None = field(default=None, repr=False)
@@ -94,6 +99,8 @@ class Settings:
     dashboard_cookie_secure: bool = True
 
     def __post_init__(self) -> None:
+        if self.environment not in {"development", "test", "production"}:
+            raise ValueError("DOCDRIFT_ENVIRONMENT must be development, test, or production.")
         origin = urlsplit(self.dashboard_origin)
         if (
             origin.scheme not in {"http", "https"}
@@ -121,6 +128,75 @@ class Settings:
                 f"LLM run token budget must be between 1 and {MAX_LLM_RUN_TOKEN_BUDGET}."
             )
 
+    def validate_production_configuration(self, *, service: str) -> None:
+        """Fail a production service startup for missing or insecure configuration."""
+        from urllib.parse import urlsplit
+
+        required = {
+            "DOCDRIFT_GITHUB_APP_ID": self.github_app_id,
+            "DOCDRIFT_GITHUB_APP_PRIVATE_KEY or DOCDRIFT_GITHUB_APP_PRIVATE_KEY_PATH": self.github_app_private_key,
+            "DOCDRIFT_DATABASE_URL": self.database_url,
+            "DOCDRIFT_REDIS_URL": self.redis_url,
+        }
+        if service == "api":
+            required.update(
+                {
+                    "DOCDRIFT_GITHUB_WEBHOOK_SECRET": self.github_webhook_secret,
+                    "DOCDRIFT_GITHUB_OAUTH_CLIENT_ID": self.github_oauth_client_id,
+                    "DOCDRIFT_GITHUB_OAUTH_CLIENT_SECRET": self.github_oauth_client_secret,
+                    "DOCDRIFT_SESSION_ENCRYPTION_KEY": self.dashboard_session_encryption_key,
+                }
+            )
+        elif service != "worker":
+            raise ValueError("Production configuration validation requires service 'api' or 'worker'.")
+        missing = sorted(name for name, value in required.items() if not value)
+        if missing:
+            raise ValueError("Production configuration is missing: " + ", ".join(missing) + ".")
+        if self.github_app_id is None or not re.fullmatch(r"[0-9]+", self.github_app_id):
+            raise ValueError("DOCDRIFT_GITHUB_APP_ID must contain only decimal digits in production.")
+        try:
+            private_key = serialization.load_pem_private_key(
+                (self.github_app_private_key or "").encode("utf-8"), password=None
+            )
+        except (TypeError, ValueError):
+            raise ValueError("DOCDRIFT_GITHUB_APP_PRIVATE_KEY must be a valid unencrypted PEM key in production.") from None
+        if not isinstance(private_key, RSAPrivateKey):
+            raise TypeError("DOCDRIFT_GITHUB_APP_PRIVATE_KEY must contain an RSA key in production.")
+        database_url = urlsplit(self.database_url or "")
+        database_host = database_url.hostname or ""
+        if database_url.scheme not in {"postgres", "postgresql", "postgresql+asyncpg"} or not database_host:
+            raise ValueError("Production DOCDRIFT_DATABASE_URL must be a PostgreSQL URL with a hostname.")
+        private_database_host = database_host in {"localhost", "127.0.0.1", "::1", "postgres"} or database_host.endswith(".railway.internal")
+        database_ssl_modes = parse_qs(database_url.query).get("sslmode", [])
+        if not private_database_host and not any(
+            mode in {"verify-ca", "verify-full"} for mode in database_ssl_modes
+        ):
+            raise ValueError(
+                "Production DOCDRIFT_DATABASE_URL must verify PostgreSQL TLS with sslmode=verify-ca or verify-full."
+            )
+        redis_url = urlsplit(self.redis_url or "")
+        redis_host = redis_url.hostname or ""
+        if redis_url.scheme not in {"redis", "rediss"} or not redis_host:
+            raise ValueError("Production DOCDRIFT_REDIS_URL must be a Redis or TLS Valkey URL with a hostname.")
+        private_redis_host = redis_host in {"localhost", "127.0.0.1", "::1", "redis"} or redis_host.endswith(".railway.internal")
+        if redis_url.scheme != "rediss" and not private_redis_host:
+            raise ValueError("Production DOCDRIFT_REDIS_URL must use rediss:// outside a private service network.")
+        if service == "api":
+            redirect = urlsplit(self.dashboard_oauth_redirect_uri)
+            dashboard_origin = urlsplit(self.dashboard_origin)
+            if dashboard_origin.scheme != "https" or redirect.scheme != "https":
+                raise ValueError("Production dashboard origin and OAuth redirect URI must use HTTPS.")
+            if redirect.netloc != dashboard_origin.netloc or not redirect.path.endswith("/auth/github/callback"):
+                raise ValueError("Production OAuth callback must use the dashboard origin and GitHub callback path.")
+            if not self.dashboard_cookie_secure:
+                raise ValueError("DOCDRIFT_DASHBOARD_COOKIE_SECURE must be true in production.")
+            if self.github_webhook_secret is None or len(self.github_webhook_secret) < 32:
+                raise ValueError("DOCDRIFT_GITHUB_WEBHOOK_SECRET must contain at least 32 characters in production.")
+            try:
+                Fernet((self.dashboard_session_encryption_key or "").encode("utf-8"))
+            except (TypeError, ValueError):
+                raise ValueError("DOCDRIFT_SESSION_ENCRYPTION_KEY must be a valid Fernet key in production.") from None
+
     @classmethod
     def from_env(cls) -> Settings:
         """Build settings from supported environment variables."""
@@ -141,6 +217,7 @@ class Settings:
         return cls(
             title=os.getenv("DOCDRIFT_API_TITLE", DEFAULT_TITLE).strip() or DEFAULT_TITLE,
             version=os.getenv("DOCDRIFT_API_VERSION", DEFAULT_VERSION).strip() or DEFAULT_VERSION,
+            environment=os.getenv("DOCDRIFT_ENVIRONMENT", "development").strip().lower(),
             github_webhook_secret=webhook_secret
             if webhook_secret and webhook_secret.strip()
             else None,

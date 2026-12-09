@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Literal
+import asyncio
+from typing import Literal, cast
 
-from fastapi import APIRouter
+from arq.connections import ArqRedis
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from redis.exceptions import RedisError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .config import Settings
 
@@ -18,11 +25,70 @@ class HealthResponse(BaseModel):
     version: str
 
 
+class ReadinessResponse(BaseModel):
+    """Dependency readiness suitable for a load balancer or container probe."""
+
+    status: Literal["ready", "not_ready"]
+    service: str
+    version: str
+    database: Literal["ok", "unavailable"]
+    queue: Literal["ok", "unavailable"]
+
+
+async def _database_probe(factory: async_sessionmaker[AsyncSession]) -> None:
+    async with factory() as session:
+        await session.execute(text("SELECT 1"))
+
+
+async def _queue_probe(pool: ArqRedis) -> None:
+    await pool.ping()
+
+
 def create_health_router(settings: Settings) -> APIRouter:
     router = APIRouter()
 
     @router.get("/health", response_model=HealthResponse, tags=["health"])
     async def health() -> HealthResponse:
         return HealthResponse(status="healthy", service=SERVICE_NAME, version=settings.version)
+
+    @router.get(
+        "/ready",
+        response_model=ReadinessResponse,
+        responses={503: {"model": ReadinessResponse}},
+        tags=["health"],
+        include_in_schema=False,
+    )
+    async def readiness(request: Request) -> ReadinessResponse | JSONResponse:
+        """Report readiness only when PostgreSQL and Redis respond promptly."""
+        factory = getattr(request.app.state, "session_factory", None)
+        pool = getattr(request.app.state, "redis_pool", None)
+        database_ok = False
+        queue_ok = False
+        try:
+            if factory is not None:
+                await asyncio.wait_for(
+                    _database_probe(cast(async_sessionmaker[AsyncSession], factory)),
+                    timeout=2,
+                )
+                database_ok = True
+        except (SQLAlchemyError, TimeoutError, OSError, RuntimeError):
+            database_ok = False
+        try:
+            if pool is not None:
+                await asyncio.wait_for(_queue_probe(cast(ArqRedis, pool)), timeout=2)
+                queue_ok = True
+        except (RedisError, TimeoutError, OSError, RuntimeError):
+            queue_ok = False
+
+        result = ReadinessResponse(
+            status="ready" if database_ok and queue_ok else "not_ready",
+            service=SERVICE_NAME,
+            version=settings.version,
+            database="ok" if database_ok else "unavailable",
+            queue="ok" if queue_ok else "unavailable",
+        )
+        if not database_ok or not queue_ok:
+            return JSONResponse(status_code=503, content=result.model_dump())
+        return result
 
     return router

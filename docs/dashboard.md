@@ -45,3 +45,5 @@ npm run e2e
 ```
 
 Vitest/Testing Library tests use MSW fixtures based on the API response shapes; they validate client states and workflows, not live OAuth, live GitHub repository authorization, PostgreSQL persistence, or cross-origin cookie deployment. Playwright provides a browser-level unauthenticated smoke test. A live dashboard acceptance check requires configured OAuth credentials, a migrated dedicated database with an installed repository, and access to GitHub; no such credentials or services are bundled with this app.
+
+For production, prefer serving the frontend and API under one browser origin through a reverse proxy. Set the frontend build variable `VITE_API_BASE_URL=/api`, proxy `/api/*` to the API root, and register `https://<dashboard-domain>/api/auth/github/callback` as the OAuth callback. The API's OAuth state cookie path follows that callback prefix, while session/CSRF cookies remain available to the same-origin API path. Production requires HTTPS, `DOCDRIFT_DASHBOARD_COOKIE_SECURE=true`, and `DOCDRIFT_ENVIRONMENT=production`; see [production readiness](production-readiness.md) for provider configuration and limitations.

@@ -23,6 +23,7 @@ from .queue import enqueue_run
 logger = logging.getLogger(__name__)
 
 MAX_DELIVERY_ID_LENGTH = 255
+MAX_WEBHOOK_BODY_BYTES = 25_000_000
 _SIGNATURE_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
@@ -62,6 +63,23 @@ def _signature_is_valid(header: str, secret: str, body: bytes) -> bool:
     expected_digest = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).digest()
     provided_digest = bytes.fromhex(provided_hex)
     return hmac.compare_digest(expected_digest, provided_digest)
+
+
+async def _read_bounded_body(request: Request) -> bytes | None:
+    """Read a request body only up to the GitHub webhook payload limit."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        if not content_length.isascii() or not content_length.isdecimal():
+            raise ValueError("Invalid Content-Length header.")
+        if int(content_length) > MAX_WEBHOOK_BODY_BYTES:
+            return None
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_WEBHOOK_BODY_BYTES:
+            return None
+        body.extend(chunk)
+    return bytes(body)
 
 
 class PayloadValidationError(ValueError):
@@ -139,6 +157,7 @@ def create_webhook_router(settings: Settings) -> APIRouter:
             202: {"model": WebhookResponse, "description": "Delivery and run were persisted."},
             400: {"model": WebhookErrorResponse, "description": "Invalid headers or payload."},
             401: {"model": WebhookErrorResponse, "description": "Missing or invalid signature."},
+            413: {"model": WebhookErrorResponse, "description": "Request body exceeds the supported size."},
             503: {"model": WebhookErrorResponse, "description": "Required service configuration is unavailable."},
         },
         tags=["webhooks"],
@@ -176,7 +195,12 @@ def create_webhook_router(settings: Settings) -> APIRouter:
         if signature is None:
             return _error(401, "invalid_signature", "A valid X-Hub-Signature-256 header is required.")
 
-        raw_body = await request.body()
+        try:
+            raw_body = await _read_bounded_body(request)
+        except ValueError:
+            return _error(400, "invalid_content_length", "Content-Length must be a non-negative integer.")
+        if raw_body is None:
+            return _error(413, "payload_too_large", "Webhook request body exceeds the 25 MB limit.")
         if not _signature_is_valid(signature, secret, raw_body):
             return _error(401, "invalid_signature", "Webhook signature is invalid.")
 

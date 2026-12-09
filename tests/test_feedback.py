@@ -5,8 +5,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Self
 from unittest.mock import AsyncMock
 
+from cryptography.fernet import Fernet
 from docdrift_api.config import Settings
-from docdrift_api.dashboard import _state, _valid_state
+from docdrift_api.dashboard import _oauth_state_cookie_path, _state, _valid_state
 from docdrift_api.feedback import (
     FeedbackTargetNotFound,
     calculate_acceptance_metrics,
@@ -124,6 +125,27 @@ class FeedbackMetricsTests(unittest.TestCase):
         self.assertTrue(_valid_state(settings, value, now=1100))
         self.assertFalse(_valid_state(settings, value + "x", now=1100))
         self.assertFalse(_valid_state(settings, value, now=1700))
+
+    def test_oauth_state_cookie_path_matches_proxy_prefixed_callback(self) -> None:
+        local = Settings()
+        proxied = Settings(
+            dashboard_oauth_redirect_uri="https://dashboard.example/api/auth/github/callback"
+        )
+        self.assertEqual(_oauth_state_cookie_path(local), "/auth/github")
+        self.assertEqual(_oauth_state_cookie_path(proxied), "/api/auth/github")
+
+        settings = Settings(
+            github_oauth_client_id="client",
+            github_oauth_client_secret="secret",
+            dashboard_session_encryption_key=Fernet.generate_key().decode("ascii"),
+            dashboard_oauth_redirect_uri="https://dashboard.example/api/auth/github/callback",
+            dashboard_origin="https://dashboard.example",
+        )
+        with TestClient(create_app(settings), follow_redirects=False) as client:
+            response = client.get("/auth/github/login")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("Path=/api/auth/github", response.headers["set-cookie"])
+        self.assertIn("Secure", response.headers["set-cookie"])
 
     def test_auth_configuration_fails_closed_and_private_routes_reject_anonymous(self) -> None:
         app = create_app(Settings())

@@ -10,7 +10,7 @@ import secrets
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
@@ -181,6 +181,13 @@ def _valid_state(settings: Settings, value: str, now: int | None = None) -> bool
         )
     except (ValueError, HTTPException):
         return False
+
+
+def _oauth_state_cookie_path(settings: Settings) -> str:
+    """Scope OAuth state to the callback path, including an optional proxy prefix."""
+    callback_path = urlsplit(settings.dashboard_oauth_redirect_uri).path.rstrip("/")
+    parent = callback_path.rsplit("/", 1)[0]
+    return parent or "/"
 
 
 def _configured(settings: Settings) -> bool:
@@ -528,8 +535,9 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
             + urlencode({"client_id": settings.github_oauth_client_id, "redirect_uri": settings.dashboard_oauth_redirect_uri, "state": state, "scope": "repo read:org"}),
             status_code=302,
         )
+        state_cookie_path = _oauth_state_cookie_path(settings)
         response.set_cookie("docdrift_oauth_state", state, max_age=600, httponly=True,
-                            secure=settings.dashboard_cookie_secure, samesite="lax", path="/auth/github")
+                            secure=settings.dashboard_cookie_secure, samesite="lax", path=state_cookie_path)
         return response
 
     @router.get("/auth/github/callback", tags=["dashboard-auth"])
@@ -591,7 +599,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                 csrf_token_hash=_digest(csrf_token), expires_at=datetime.now(UTC) + SESSION_TTL,
             ))
         response = RedirectResponse(settings.dashboard_origin.rstrip("/"), status_code=303)
-        response.delete_cookie("docdrift_oauth_state", path="/auth/github")
+        response.delete_cookie("docdrift_oauth_state", path=_oauth_state_cookie_path(settings))
         response.set_cookie(SESSION_COOKIE, session_token, max_age=int(SESSION_TTL.total_seconds()),
                             httponly=True, secure=settings.dashboard_cookie_secure, samesite="lax", path="/")
         response.set_cookie(CSRF_COOKIE, csrf_token, max_age=int(SESSION_TTL.total_seconds()),

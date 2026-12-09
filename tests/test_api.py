@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import unittest
@@ -37,6 +38,9 @@ class FakeRedisPool:
             raise self.error
         self.enqueued.append((function, run_id, _job_id))
         return None if self.duplicate else object()
+
+    async def ping(self) -> bool:
+        return True
 
 
 class ApiTests(unittest.TestCase):
@@ -109,6 +113,27 @@ class ApiTests(unittest.TestCase):
             response.json(),
             {"status": "healthy", "service": "docdrift-api", "version": "0.1.0"},
         )
+
+    def test_readiness_reports_unavailable_dependencies_without_leaking_details(self) -> None:
+        response = self.client.get("/ready")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["status"], "not_ready")
+        self.assertEqual(response.json()["database"], "unavailable")
+        self.assertEqual(response.json()["queue"], "unavailable")
+
+    def test_readiness_returns_ready_only_after_both_dependency_probes_pass(self) -> None:
+        client = self._database_client()
+        with (
+            patch("docdrift_api.routes._database_probe", new=AsyncMock()),
+            patch("docdrift_api.routes._queue_probe", new=AsyncMock()),
+        ):
+            response = client.get("/ready")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ready")
+        self.assertEqual(response.json()["database"], "ok")
+        self.assertEqual(response.json()["queue"], "ok")
 
     def test_app_imports_and_initializes_without_infrastructure_credentials(self) -> None:
         self.assertIsInstance(app, FastAPI)
@@ -428,6 +453,37 @@ class ApiTests(unittest.TestCase):
         )
 
         self._assert_error(response, 401, "invalid_signature", "Webhook signature is invalid.")
+
+    def test_oversized_webhook_body_is_rejected_before_signature_or_persistence(self) -> None:
+        body = b"123456789"
+        with (
+            patch("docdrift_api.webhooks.MAX_WEBHOOK_BODY_BYTES", 8),
+            patch("docdrift_api.webhooks.persist_pull_request", new=AsyncMock()) as persist,
+        ):
+            response = self._database_client().post(
+                "/webhooks/github", content=body, headers=self._headers(body)
+            )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json()["error"]["code"], "payload_too_large")
+        persist.assert_not_awaited()
+
+    def test_streamed_webhook_body_is_bounded_without_content_length(self) -> None:
+        class ChunkedRequest:
+            def __init__(self) -> None:
+                self.headers: dict[str, str] = {}
+
+            async def stream(self):
+                yield b"12345"
+                yield b"67890"
+
+        async def read() -> bytes | None:
+            from docdrift_api.webhooks import _read_bounded_body
+
+            with patch("docdrift_api.webhooks.MAX_WEBHOOK_BODY_BYTES", 8):
+                return await _read_bounded_body(ChunkedRequest())  # type: ignore[arg-type]
+
+        self.assertIsNone(asyncio.run(read()))
 
 
 if __name__ == "__main__":

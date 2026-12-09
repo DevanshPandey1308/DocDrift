@@ -226,7 +226,8 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_transient_failure_retries_then_marks_active_run_failed(self) -> None:
         factory = FakeSessionFactory(make_run())
-        context = {"session_factory": factory, "job_try": 1}
+        controls = {5: object()}
+        context = {"session_factory": factory, "job_try": 1, "llm_controls_by_run": controls}
         with (
             patch.object(worker, "run_analysis_pipeline", side_effect=OSError("source secret")),
             patch.object(worker, "_mark_failed_if_active", new=AsyncMock()) as mark_failed,
@@ -235,6 +236,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await worker.process_run(context, 5)
         self.assertEqual(raised.exception.defer_score, 1000)
         mark_failed.assert_not_awaited()
+        self.assertIn(5, controls, "retry must retain per-run controls for the next attempt")
 
         context["job_try"] = worker.MAX_JOB_TRIES
         with (
@@ -244,16 +246,21 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         ):
             await worker.process_run(context, 5)
         mark_failed.assert_awaited_once_with(factory, 5)
+        self.assertNotIn(5, controls, "terminal runs must release per-run controls")
 
     async def test_nontransient_failure_marks_run_failed_without_retry(self) -> None:
         factory = FakeSessionFactory(make_run())
+        controls = {5: object()}
         with (
             patch.object(worker, "run_analysis_pipeline", side_effect=ValueError("bad row")),
             patch.object(worker, "_mark_failed_if_active", new=AsyncMock()) as mark_failed,
             self.assertRaises(worker.RunProcessingError),
         ):
-            await worker.process_run({"session_factory": factory}, 5)
+            await worker.process_run(
+                {"session_factory": factory, "llm_controls_by_run": controls}, 5
+            )
         mark_failed.assert_awaited_once_with(factory, 5)
+        self.assertEqual(controls, {})
 
     async def test_publication_retry_never_marks_successful_analysis_failed(self) -> None:
         run = make_run(RunStatus.COMPLETED)

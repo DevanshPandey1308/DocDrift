@@ -28,6 +28,8 @@ def create_app(
 ) -> FastAPI:
     """Create an API app using explicit or environment-backed settings."""
     app_settings = settings or Settings.from_env()
+    if app_settings.environment == "production":
+        app_settings.validate_production_configuration(service="api")
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:

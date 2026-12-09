@@ -45,6 +45,8 @@ def create_worker(
 ) -> Worker:
     """Build a worker with explicit Redis settings and DB lifecycle hooks."""
     worker_settings = settings or Settings.from_env()
+    if worker_settings.environment == "production":
+        worker_settings.validate_production_configuration(service="worker")
     redis_settings = redis_settings_from_url(worker_settings.redis_url)
     if not worker_settings.database_url:
         raise ValueError("DOCDRIFT_DATABASE_URL must be configured for the worker.")
@@ -98,6 +100,9 @@ async def on_startup(ctx: dict[str, Any]) -> None:
 
 async def on_shutdown(ctx: dict[str, Any]) -> None:
     """Dispose the worker-owned database engine when ARQ shuts down."""
+    controls_by_run = ctx.pop("llm_controls_by_run", None)
+    if isinstance(controls_by_run, dict):
+        controls_by_run.clear()
     engine = ctx.pop("database_engine", None)
     ctx.pop("session_factory", None)
     if engine is not None:
@@ -126,6 +131,12 @@ async def _mark_failed_if_active(
 def _attempt_number(ctx: dict[str, Any]) -> int:
     value = ctx.get("job_try", 1)
     return value if isinstance(value, int) and value > 0 else 1
+
+
+def _discard_llm_controls(ctx: dict[str, Any], run_id: int) -> None:
+    controls_by_run = ctx.get("llm_controls_by_run")
+    if isinstance(controls_by_run, dict):
+        controls_by_run.pop(run_id, None)
 
 
 async def process_run(ctx: dict[str, Any], run_id: int) -> dict[str, str | int]:
@@ -185,9 +196,11 @@ async def process_run(ctx: dict[str, Any], run_id: int) -> dict[str, str | int]:
             )
             raise Retry(defer=delay) from None
         await _fail_after_error(session_factory, run_id, error)
+        _discard_llm_controls(ctx, run_id)
         raise RunProcessingError("Run processing failed after bounded retries.") from None
     except Exception as error:  # noqa: BLE001 - failure-containment boundary: persist failure and raise a sanitized worker error
         await _fail_after_error(session_factory, run_id, error)
+        _discard_llm_controls(ctx, run_id)
         raise RunProcessingError("Run processing failed.") from None
 
     publication = "not_attempted"
@@ -246,9 +259,7 @@ async def process_run(ctx: dict[str, Any], run_id: int) -> dict[str, str | int]:
         "run_processing_finished",
         extra={"run_id": run_id, "state": state, "publication_status": publication},
     )
-    controls_by_run = ctx.get("llm_controls_by_run")
-    if isinstance(controls_by_run, dict):
-        controls_by_run.pop(run_id, None)
+    _discard_llm_controls(ctx, run_id)
     return {"run_id": run_id, "state": state, "publication": publication}
 
 

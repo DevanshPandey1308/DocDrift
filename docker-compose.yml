@@ -24,10 +24,8 @@ services:
   migrate:
     build: .
     image: docdrift-app:local
-    env_file: .env
     environment:
-      DOCDRIFT_GITHUB_APP_PRIVATE_KEY_PATH: ""
-      DOCDRIFT_GITHUB_APP_PRIVATE_KEY: ""
+      DOCDRIFT_DATABASE_URL: ${DOCDRIFT_DATABASE_URL:?Set DOCDRIFT_DATABASE_URL in .env}
     command: ["python", "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head"]
     depends_on:
       postgres:
@@ -36,9 +34,22 @@ services:
   api:
     build: .
     image: docdrift-app:local
-    env_file: .env
     environment:
+      DOCDRIFT_ENVIRONMENT: ${DOCDRIFT_ENVIRONMENT:-development}
+      DOCDRIFT_API_TITLE: "${DOCDRIFT_API_TITLE:-DocDrift API}"
+      DOCDRIFT_API_VERSION: ${DOCDRIFT_API_VERSION:-0.1.0}
+      DOCDRIFT_GITHUB_WEBHOOK_SECRET: ${DOCDRIFT_GITHUB_WEBHOOK_SECRET:?Set DOCDRIFT_GITHUB_WEBHOOK_SECRET in .env}
+      DOCDRIFT_DATABASE_URL: ${DOCDRIFT_DATABASE_URL:?Set DOCDRIFT_DATABASE_URL in .env}
+      DOCDRIFT_REDIS_URL: ${DOCDRIFT_REDIS_URL:?Set DOCDRIFT_REDIS_URL in .env}
+      DOCDRIFT_GITHUB_APP_ID: ${DOCDRIFT_GITHUB_APP_ID:?Set DOCDRIFT_GITHUB_APP_ID in .env}
       DOCDRIFT_GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
+      DOCDRIFT_GITHUB_APP_PRIVATE_KEY: ""
+      DOCDRIFT_GITHUB_OAUTH_CLIENT_ID: ${DOCDRIFT_GITHUB_OAUTH_CLIENT_ID:?Set DOCDRIFT_GITHUB_OAUTH_CLIENT_ID in .env}
+      DOCDRIFT_GITHUB_OAUTH_CLIENT_SECRET: ${DOCDRIFT_GITHUB_OAUTH_CLIENT_SECRET:?Set DOCDRIFT_GITHUB_OAUTH_CLIENT_SECRET in .env}
+      DOCDRIFT_SESSION_ENCRYPTION_KEY: ${DOCDRIFT_SESSION_ENCRYPTION_KEY:?Set DOCDRIFT_SESSION_ENCRYPTION_KEY in .env}
+      DOCDRIFT_GITHUB_OAUTH_REDIRECT_URI: ${DOCDRIFT_GITHUB_OAUTH_REDIRECT_URI:-http://localhost:8000/auth/github/callback}
+      DOCDRIFT_DASHBOARD_ORIGIN: ${DOCDRIFT_DASHBOARD_ORIGIN:-http://localhost:5173}
+      DOCDRIFT_DASHBOARD_COOKIE_SECURE: ${DOCDRIFT_DASHBOARD_COOKIE_SECURE:-false}
     volumes:
       - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
     command: ["uvicorn", "docdrift_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -47,12 +58,14 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"
       interval: 10s
       timeout: 3s
       retries: 10
@@ -61,9 +74,19 @@ services:
   worker:
     build: .
     image: docdrift-app:local
-    env_file: .env
     environment:
+      DOCDRIFT_ENVIRONMENT: ${DOCDRIFT_ENVIRONMENT:-development}
+      DOCDRIFT_DATABASE_URL: ${DOCDRIFT_DATABASE_URL:?Set DOCDRIFT_DATABASE_URL in .env}
+      DOCDRIFT_REDIS_URL: ${DOCDRIFT_REDIS_URL:?Set DOCDRIFT_REDIS_URL in .env}
+      DOCDRIFT_GITHUB_APP_ID: ${DOCDRIFT_GITHUB_APP_ID:?Set DOCDRIFT_GITHUB_APP_ID in .env}
       DOCDRIFT_GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
+      DOCDRIFT_GITHUB_APP_PRIVATE_KEY: ""
+      DOCDRIFT_LLM_ENABLED: ${DOCDRIFT_LLM_ENABLED:-false}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DOCDRIFT_ANTHROPIC_VERIFICATION_MODEL: ${DOCDRIFT_ANTHROPIC_VERIFICATION_MODEL:-}
+      DOCDRIFT_ANTHROPIC_FIX_MODEL: ${DOCDRIFT_ANTHROPIC_FIX_MODEL:-}
+      DOCDRIFT_LLM_TIMEOUT_SECONDS: ${DOCDRIFT_LLM_TIMEOUT_SECONDS:-20}
+      DOCDRIFT_LLM_RUN_TOKEN_BUDGET: ${DOCDRIFT_LLM_RUN_TOKEN_BUDGET:-20000}
     volumes:
       - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
     command: ["python", "-m", "docdrift_worker.worker"]

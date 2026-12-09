@@ -35,7 +35,7 @@ class InfrastructureFileTests(unittest.TestCase):
         self.assertEqual(services["redis"]["image"], "redis:7")
         self.assertIn("pg_isready", " ".join(services["postgres"]["healthcheck"]["test"]))
         self.assertIn("redis-cli", " ".join(services["redis"]["healthcheck"]["test"]))
-        self.assertIn("/health", " ".join(services["api"]["healthcheck"]["test"]))
+        self.assertIn("/ready", " ".join(services["api"]["healthcheck"]["test"]))
         self.assertEqual(
             services["migrate"]["depends_on"]["postgres"]["condition"], "service_healthy"
         )
@@ -53,16 +53,16 @@ class InfrastructureFileTests(unittest.TestCase):
             ["python", "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head"],
         )
         self.assertEqual(
-            services["migrate"]["environment"],
-            {
-                "DOCDRIFT_GITHUB_APP_PRIVATE_KEY_PATH": "",
-                "DOCDRIFT_GITHUB_APP_PRIVATE_KEY": "",
-            },
+            set(services["migrate"]["environment"]), {"DOCDRIFT_DATABASE_URL"}
         )
         self.assertEqual(services["api"]["command"][0:2], ["uvicorn", "docdrift_api.main:app"])
         self.assertEqual(services["worker"]["command"], ["python", "-m", "docdrift_worker.worker"])
-        for name in ("migrate", "api", "worker"):
-            self.assertEqual(services[name]["env_file"], ".env")
+        self.assertNotIn("env_file", services["migrate"])
+        for name in ("api", "worker"):
+            self.assertNotIn("env_file", services[name])
+        self.assertEqual(
+            services["api"]["depends_on"]["redis"]["condition"], "service_healthy"
+        )
         for name in ("api", "worker"):
             self.assertEqual(
                 services[name]["volumes"],
@@ -72,6 +72,11 @@ class InfrastructureFileTests(unittest.TestCase):
                 services[name]["environment"]["DOCDRIFT_GITHUB_APP_PRIVATE_KEY_PATH"],
                 "/run/secrets/github-app.pem",
             )
+            self.assertEqual(services[name]["environment"]["DOCDRIFT_GITHUB_APP_PRIVATE_KEY"], "")
+        self.assertNotIn("DOCDRIFT_GITHUB_OAUTH_CLIENT_SECRET", services["worker"]["environment"])
+        self.assertNotIn("DOCDRIFT_SESSION_ENCRYPTION_KEY", services["worker"]["environment"])
+        self.assertNotIn("DOCDRIFT_GITHUB_WEBHOOK_SECRET", services["worker"]["environment"])
+        self.assertNotIn("DOCDRIFT_GITHUB_APP_PRIVATE_KEY_PATH", services["migrate"]["environment"])
 
     def test_secrets_are_not_committed_to_infrastructure_files(self) -> None:
         paths = (ROOT / "docker-compose.yml", ROOT / ".github/workflows/ci.yml")
@@ -104,6 +109,18 @@ class InfrastructureFileTests(unittest.TestCase):
             if variable.startswith("DOCDRIFT_")
         }
         self.assertLessEqual(read_variables, configured)
+
+    def test_production_templates_use_secure_same_origin_api_proxy(self) -> None:
+        production = (ROOT / ".env.production.example").read_text(encoding="utf-8")
+        self.assertIn("DOCDRIFT_ENVIRONMENT=production", production)
+        self.assertIn("DOCDRIFT_DASHBOARD_COOKIE_SECURE=true", production)
+        self.assertIn(
+            "DOCDRIFT_GITHUB_OAUTH_REDIRECT_URI=https://dashboard.example.com/api/auth/github/callback",
+            production,
+        )
+        vercel = _load_yaml(ROOT / "apps/dashboard/vercel.json")
+        self.assertEqual(vercel["rewrites"][0]["source"], "/api/:path*")
+        self.assertIn("replace-with-api-host", vercel["rewrites"][0]["destination"])
 
 
 if __name__ == "__main__":
