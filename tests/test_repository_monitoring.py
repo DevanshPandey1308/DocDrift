@@ -4,6 +4,7 @@ import asyncio
 import os
 import unittest
 import uuid
+from typing import Self
 
 from docdrift_api.database import normalize_async_database_url
 from docdrift_api.models import Base, Installation, Repository
@@ -15,9 +16,53 @@ from docdrift_api.monitoring import (
     user_has_repository_connection,
 )
 from sqlalchemy import func, select, text
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 DATABASE_URL = os.getenv("DOCDRIFT_TEST_DATABASE_URL")
+
+
+class _StatementCaptureSession:
+    statement: object | None = None
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    async def scalar(self, statement: object) -> bool:
+        self.statement = statement
+        return True
+
+
+class _StatementCaptureFactory:
+    def __init__(self) -> None:
+        self.session = _StatementCaptureSession()
+
+    def __call__(self) -> _StatementCaptureSession:
+        return self.session
+
+
+class MonitoringQueryCompilationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_existence_queries_compile_with_postgresql_select_projection(self) -> None:
+        calls = (
+            (repository_is_monitored, {"repository_id": 5}),
+            (
+                github_repository_is_monitored,
+                {"github_repository_id": 50, "github_installation_id": 7},
+            ),
+        )
+        for function, kwargs in calls:
+            with self.subTest(function=function.__name__):
+                factory = _StatementCaptureFactory()
+                self.assertTrue(await function(factory, **kwargs))  # type: ignore[arg-type]
+                assert factory.session.statement is not None
+                sql = str(
+                    factory.session.statement.compile(dialect=postgresql.dialect())  # type: ignore[attr-defined]
+                )
+                self.assertNotIn("SELECT *", sql.upper())
+                self.assertIn("FROM repositories", sql)
 
 
 @unittest.skipUnless(DATABASE_URL, "DOCDRIFT_TEST_DATABASE_URL is not configured")

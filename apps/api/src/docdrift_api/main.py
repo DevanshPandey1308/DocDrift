@@ -77,7 +77,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=[app_settings.dashboard_origin.rstrip("/")],
         allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token"],
     )
     application.state.settings = app_settings

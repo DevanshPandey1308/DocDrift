@@ -82,14 +82,16 @@ async def repository_is_monitored(
     session_factory: async_sessionmaker[AsyncSession], *, repository_id: int
 ) -> bool:
     """Require both an active App installation association and at least one user choice."""
-    statement = (
-        select(exists())
-        .select_from(Repository)
-        .join(Installation, Repository.installation_id == Installation.id)
-        .join(RepositoryConnection, RepositoryConnection.repository_id == Repository.id)
-        .where(
-            Repository.id == repository_id,
-            Repository.github_repository_id.is_not(None),
+    statement = select(
+        exists(
+            select(Repository.id)
+            .select_from(Repository)
+            .join(Installation, Repository.installation_id == Installation.id)
+            .join(RepositoryConnection, RepositoryConnection.repository_id == Repository.id)
+            .where(
+                Repository.id == repository_id,
+                Repository.github_repository_id.is_not(None),
+            )
         )
     )
     async with session_factory() as session:
@@ -102,14 +104,16 @@ async def github_repository_is_monitored(
     github_repository_id: int,
     github_installation_id: int,
 ) -> bool:
-    statement = (
-        select(exists())
-        .select_from(Repository)
-        .join(Installation, Repository.installation_id == Installation.id)
-        .join(RepositoryConnection, RepositoryConnection.repository_id == Repository.id)
-        .where(
-            Repository.github_repository_id == github_repository_id,
-            Installation.github_installation_id == github_installation_id,
+    statement = select(
+        exists(
+            select(Repository.id)
+            .select_from(Repository)
+            .join(Installation, Repository.installation_id == Installation.id)
+            .join(RepositoryConnection, RepositoryConnection.repository_id == Repository.id)
+            .where(
+                Repository.github_repository_id == github_repository_id,
+                Installation.github_installation_id == github_installation_id,
+            )
         )
     )
     async with session_factory() as session:
