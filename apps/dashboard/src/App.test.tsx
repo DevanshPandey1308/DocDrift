@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { API, detail } from "./test/handlers";
@@ -10,7 +10,13 @@ import { server } from "./test/server";
 
 function mount(path = "/") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></QueryClientProvider>);
+  const view = render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[path]}><App /><LocationProbe /></MemoryRouter></QueryClientProvider>);
+  return { ...view, queryClient };
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="current-path">{location.pathname}</span>;
 }
 
 describe("dashboard", () => {
@@ -18,7 +24,24 @@ describe("dashboard", () => {
     server.use(http.get(`${API}/auth/session`, () => HttpResponse.json({ detail: "Authentication required." }, { status: 401 })));
     mount();
     expect(await screen.findByRole("button", { name: /continue with github/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Documentation that keeps up with your code." })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Detect drift" })).toBeInTheDocument();
     expect(screen.queryByText("octo/example")).not.toBeInTheDocument();
+  });
+
+  it("redirects unauthenticated protected routes to the welcome page", async () => {
+    server.use(http.get(`${API}/auth/session`, () => HttpResponse.json({ detail: "Authentication required." }, { status: 401 })));
+    mount("/settings");
+    expect(await screen.findByRole("heading", { name: "Welcome to DocDrift" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("current-path")).toHaveTextContent("/"));
+    expect(screen.queryByRole("heading", { name: "Settings" })).not.toBeInTheDocument();
+  });
+
+  it("shows a recoverable message after GitHub sign-in cancellation", async () => {
+    server.use(http.get(`${API}/auth/session`, () => HttpResponse.json({ detail: "Authentication required." }, { status: 401 })));
+    mount("/?auth_error=cancelled");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/sign-in was cancelled/i);
+    expect(screen.getByRole("button", { name: /continue with github/i })).toBeEnabled();
   });
 
   it("shows progress while the session check is pending", async () => {
@@ -127,7 +150,21 @@ describe("dashboard", () => {
   it("renders an empty repository state", async () => {
     server.use(http.get(`${API}/repositories`, () => HttpResponse.json([])));
     mount("/repositories");
-    expect(await screen.findByText("No repositories available")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Connect a repository to get started" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /manage installed github apps/i })).toHaveAttribute("href", "https://github.com/settings/installations");
+  });
+
+  it("filters the repository list by owner or repository name", async () => {
+    server.use(http.get(`${API}/repositories`, () => HttpResponse.json([
+      { id: 12, full_name: "octo/example" }, { id: 13, full_name: "acme/docs-service" },
+    ])));
+    const user = userEvent.setup();
+    mount("/repositories");
+    expect(await screen.findByText("octo/example")).toBeInTheDocument();
+    await user.type(screen.getByRole("searchbox", { name: "Search repositories" }), "acme");
+    expect(screen.getByText("acme/docs-service")).toBeInTheDocument();
+    expect(screen.queryByText("octo/example")).not.toBeInTheDocument();
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
   });
 
   it("generates repository settings without claiming server-side persistence", async () => {
@@ -171,6 +208,38 @@ describe("dashboard", () => {
     await user.click(await screen.findByRole("button", { name: "Sync repositories" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/repository synchronization failed/i);
     expect(screen.queryByText(/synchronization complete/i)).not.toBeInTheDocument();
+  });
+
+  it("clears authenticated caches and returns to the welcome page after sign out", async () => {
+    document.cookie = "docdrift_csrf=test-token; path=/";
+    const user = userEvent.setup();
+    const view = mount("/");
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(view.queryClient.getQueryCache().getAll().length).toBeGreaterThan(1);
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Welcome to DocDrift" })).toBeInTheDocument();
+    expect(screen.queryByText("octocat")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(view.queryClient.getQueryData(["session"])).toBeUndefined();
+      expect(view.queryClient.getQueryCache().getAll().filter((query) => query.queryKey[0] !== "session")).toHaveLength(0);
+    });
+    expect(screen.getByTestId("current-path")).toHaveTextContent("/");
+  });
+
+  it("keeps the current identity and reports recovery guidance when sign out cannot reach the API", async () => {
+    document.cookie = "docdrift_csrf=test-token; path=/";
+    server.use(http.post(`${API}/auth/logout`, async () => {
+      await delay(80);
+      return HttpResponse.json({ detail: "Service unavailable" }, { status: 503 });
+    }));
+    const user = userEvent.setup();
+    mount("/settings");
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Sign out" });
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not confirm sign-out/i);
+    expect(screen.getByText("octocat")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Welcome to DocDrift" })).not.toBeInTheDocument();
   });
 
   it("keeps long repository and source paths readable in their existing views", async () => {

@@ -77,7 +77,7 @@ export function SettingsPage() {
     link.href = url;
     link.download = ".docdrift.yml";
     link.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
     setNotice("Configuration downloaded. Add it to the repository root and commit it to apply these settings.");
   };
   const copyConfig = async () => {

@@ -211,6 +211,15 @@ def _log_oauth_callback_failure(
     )
 
 
+def _oauth_frontend_redirect(settings: Settings, auth_error: str) -> RedirectResponse:
+    response = RedirectResponse(
+        f"{settings.dashboard_origin.rstrip('/')}?{urlencode({'auth_error': auth_error})}",
+        status_code=303,
+    )
+    response.delete_cookie("docdrift_oauth_state", path=_oauth_state_cookie_path(settings))
+    return response
+
+
 def _configured(settings: Settings) -> bool:
     if not (
         settings.github_oauth_client_id
@@ -260,6 +269,35 @@ async def _csrf(request: Request, x_csrf_token: Annotated[str | None, Header()] 
     record, _ = await _get_session(request)
     if not hmac.compare_digest(record.csrf_token_hash, _digest(cookie)):
         raise HTTPException(403, "CSRF validation failed.")
+
+
+async def _logout_csrf(
+    request: Request, x_csrf_token: Annotated[str | None, Header()] = None
+) -> int | None:
+    """Validate logout's double-submit token, including for expired sessions."""
+    cookie = request.cookies.get(CSRF_COOKIE)
+    if (
+        not cookie
+        or not x_csrf_token
+        or not hmac.compare_digest(cookie.encode("utf-8"), x_csrf_token.encode("utf-8"))
+    ):
+        raise HTTPException(403, "CSRF validation failed.")
+
+    raw = request.cookies.get(SESSION_COOKIE, "")
+    factory: async_sessionmaker[AsyncSession] | None = request.app.state.session_factory
+    if factory is None:
+        raise HTTPException(503, "Database is unavailable.")
+    if not raw or len(raw) > 128:
+        return None
+    async with factory() as session:
+        record = await session.scalar(
+            select(DashboardSession).where(DashboardSession.token_hash == _digest(raw))
+        )
+    if record is None:
+        return None
+    if not hmac.compare_digest(record.csrf_token_hash, _digest(cookie)):
+        raise HTTPException(403, "CSRF validation failed.")
+    return record.id
 
 
 async def _authorized_repository(
@@ -564,18 +602,26 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
     @router.get("/auth/github/callback", tags=["dashboard-auth"])
     async def callback(
         request: Request,
-        code: Annotated[str, Query(min_length=1, max_length=2048)],
-        state: Annotated[str, Query(min_length=1, max_length=1024)],
+        code: Annotated[str | None, Query(max_length=2048)] = None,
+        state: Annotated[str | None, Query(max_length=1024)] = None,
+        error: Annotated[str | None, Query(max_length=128)] = None,
     ) -> Response:
         if not _configured(settings):
             raise HTTPException(503, "Dashboard authentication is not configured.")
         cookie_state = request.cookies.get("docdrift_oauth_state", "")
         if (
-            not hmac.compare_digest(cookie_state.encode("utf-8"), state.encode("utf-8"))
+            not state
+            or not hmac.compare_digest(cookie_state.encode("utf-8"), state.encode("utf-8"))
             or not _valid_state(settings, state)
         ):
             _log_oauth_callback_failure(stage="state_validation", reason="invalid_or_expired")
-            raise HTTPException(400, "OAuth state validation failed.")
+            return _oauth_frontend_redirect(settings, "failed")
+        if error is not None or code is None:
+            reason = "authorization_cancelled" if error == "access_denied" else "provider_error"
+            _log_oauth_callback_failure(stage="authorization", reason=reason)
+            return _oauth_frontend_redirect(
+                settings, "cancelled" if reason == "authorization_cancelled" else "failed"
+            )
         client_factory = request.app.state.github_http_client_factory
         async with client_factory(timeout=httpx.Timeout(5), follow_redirects=False) as client:
             try:
@@ -596,25 +642,25 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                     reason="timeout" if isinstance(error, httpx.TimeoutException) else "request_failed",
                     upstream_status=status,
                 )
-                raise HTTPException(401, "GitHub authentication failed.") from None
+                return _oauth_frontend_redirect(settings, "failed")
             token_status = token_result.status_code
             if not 200 <= token_status < 300:
                 _log_oauth_callback_failure(
                     stage="token_exchange", reason="http_error", upstream_status=token_status
                 )
-                raise HTTPException(401, "GitHub authentication failed.")
+                return _oauth_frontend_redirect(settings, "failed")
             try:
                 token_body = token_result.json()
             except (ValueError, TypeError):
                 _log_oauth_callback_failure(
                     stage="token_exchange", reason="invalid_json", upstream_status=token_status
                 )
-                raise HTTPException(401, "GitHub authentication failed.") from None
+                return _oauth_frontend_redirect(settings, "failed")
             if not isinstance(token_body, dict):
                 _log_oauth_callback_failure(
                     stage="token_exchange", reason="invalid_response", upstream_status=token_status
                 )
-                raise HTTPException(401, "GitHub authentication failed.")
+                return _oauth_frontend_redirect(settings, "failed")
             provider_error = token_body.get("error")
             if isinstance(provider_error, str):
                 safe_error = (
@@ -625,13 +671,13 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                 _log_oauth_callback_failure(
                     stage="token_exchange", reason=safe_error, upstream_status=token_status
                 )
-                raise HTTPException(401, "GitHub authentication failed.")
+                return _oauth_frontend_redirect(settings, "failed")
             access_token = token_body.get("access_token")
             if not isinstance(access_token, str) or not access_token:
                 _log_oauth_callback_failure(
                     stage="token_exchange", reason="access_token_missing", upstream_status=token_status
                 )
-                raise HTTPException(401, "GitHub authentication failed.")
+                return _oauth_frontend_redirect(settings, "failed")
 
             try:
                 identity = await client.get(
@@ -648,25 +694,25 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                     reason="timeout" if isinstance(error, httpx.TimeoutException) else "request_failed",
                     upstream_status=status,
                 )
-                raise HTTPException(401, "GitHub authentication failed.") from None
+                return _oauth_frontend_redirect(settings, "failed")
             identity_status = identity.status_code
             if not 200 <= identity_status < 300:
                 _log_oauth_callback_failure(
                     stage="github_identity", reason="http_error", upstream_status=identity_status
                 )
-                raise HTTPException(401, "GitHub authentication failed.")
+                return _oauth_frontend_redirect(settings, "failed")
             try:
                 user = identity.json()
             except (ValueError, TypeError):
                 _log_oauth_callback_failure(
                     stage="github_identity", reason="invalid_json", upstream_status=identity_status
                 )
-                raise HTTPException(401, "GitHub authentication failed.") from None
+                return _oauth_frontend_redirect(settings, "failed")
             if not isinstance(user, dict):
                 _log_oauth_callback_failure(
                     stage="github_identity", reason="invalid_response", upstream_status=identity_status
                 )
-                raise HTTPException(401, "GitHub authentication failed.")
+                return _oauth_frontend_redirect(settings, "failed")
             user_id, login_name = user.get("id"), user.get("login")
             if (
                 isinstance(user_id, bool)
@@ -679,7 +725,7 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
                 _log_oauth_callback_failure(
                     stage="github_identity", reason="invalid_identity", upstream_status=identity_status
                 )
-                raise HTTPException(401, "GitHub authentication failed.")
+                return _oauth_frontend_redirect(settings, "failed")
         factory = request.app.state.session_factory
         if factory is None:
             raise HTTPException(503, "Database is unavailable.")
@@ -852,15 +898,16 @@ def create_dashboard_router(settings: Settings) -> APIRouter:
 
     @router.post("/auth/logout", status_code=204, tags=["dashboard-auth"])
     async def logout(request: Request, response: Response,
-                     _check: None = Depends(_csrf)) -> Response:
-        record, _ = await _get_session(request)
+                     session_id: Annotated[int | None, Depends(_logout_csrf)]) -> Response:
         factory = request.app.state.session_factory
-        async with factory() as session, session.begin():
-            current = await session.get(DashboardSession, record.id)
-            if current is not None:
-                await session.delete(current)
+        if session_id is not None:
+            async with factory() as session, session.begin():
+                current = await session.get(DashboardSession, session_id)
+                if current is not None:
+                    await session.delete(current)
         response.delete_cookie(SESSION_COOKIE, path="/")
         response.delete_cookie(CSRF_COOKIE, path="/")
+        response.status_code = 204
         return response
 
     return router

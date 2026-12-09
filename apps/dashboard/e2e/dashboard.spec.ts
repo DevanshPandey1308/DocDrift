@@ -4,6 +4,8 @@ test("dashboard shell loads", async ({ page }) => {
   await page.route("**/auth/session", async (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ detail: "Authentication required." }) }));
   await page.goto("/");
   await expect(page.getByRole("button", { name: /continue with github/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Documentation that keeps up with your code." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Verify evidence" })).toBeVisible();
 });
 
 test("authenticated navigation remains available on a narrow viewport", async ({ page }) => {
@@ -11,10 +13,47 @@ test("authenticated navigation remains available on a narrow viewport", async ({
   await page.route("**/auth/session", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z" }) }));
   await page.route("**/repositories", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
   await page.goto("/");
+  await page.getByRole("button", { name: "Open navigation" }).click();
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
   await page.getByRole("link", { name: "Repositories" }).click();
   await expect(page.getByRole("heading", { name: "Repositories", exact: true })).toBeVisible();
-  await expect(page.getByText("No repositories available")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Connect a repository to get started" })).toBeVisible();
+});
+
+test("sign out clears the workspace and protected navigation returns to welcome", async ({ page }) => {
+  let signedIn = true;
+  await page.addInitScript(() => { document.cookie = "docdrift_csrf=e2e-csrf; path=/"; });
+  await page.route("**/auth/session", (route) => route.fulfill({
+    status: signedIn ? 200 : 401,
+    contentType: "application/json",
+    body: JSON.stringify(signedIn
+      ? { github_login: "octocat", github_user_id: 123, expires_at: "2026-10-20T00:00:00Z" }
+      : { detail: "Authentication required." }),
+  }));
+  await page.route("**/repositories", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
+  await page.route("**/auth/logout", async (route) => {
+    signedIn = false;
+    await route.fulfill({ status: 204, body: "" });
+  });
+  await page.goto("/");
+  await expect(page.getByText("octocat", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome to DocDrift" })).toBeVisible();
+  await expect(page.getByText("octocat", { exact: true })).toHaveCount(0);
+  await page.goto("/settings");
+  await expect(page).toHaveURL(/127\.0\.0\.1:5173\/$/);
+  await expect(page.getByRole("button", { name: /continue with github/i })).toBeVisible();
+});
+
+test("welcome and repository layouts avoid horizontal page overflow at target widths", async ({ page }) => {
+  await page.route("**/auth/session", (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ detail: "Authentication required." }) }));
+  for (const width of [1440, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Documentation that keeps up with your code." })).toBeVisible();
+    const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth }));
+    expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.viewport);
+  }
 });
 
 test("shows verified correction previews and generates repository settings", async ({ page }) => {

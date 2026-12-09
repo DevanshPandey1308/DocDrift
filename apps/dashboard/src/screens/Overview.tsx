@@ -62,7 +62,7 @@ export function Overview() {
                 </Link></li>
               ))}
             </ul>
-          ) : <EmptyState title="No authorized repositories" description="Install the DocDrift GitHub App and confirm your account can access a repository." />}
+          ) : <EmptyState title="No authorized repositories" description="Sign-in and App access are separate. Review repository setup, then sync to confirm access." action={<Link className="inline-link" to="/repositories">Set up repositories →</Link>} />}
         </section>
 
         <section className="surface-panel" aria-labelledby="overview-runs-title">

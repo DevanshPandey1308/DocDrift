@@ -107,7 +107,9 @@ export function ErrorPanel({ error }: { error: Error }) {
       </section>
     );
   }
-  const message = status === 403
+  const message = status === 0
+    ? "Check your connection and try again."
+    : status === 403
     ? "Access denied. Check your GitHub repository access and try again."
     : status === 404
       ? "This repository or run is no longer available to your account."

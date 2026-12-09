@@ -54,7 +54,7 @@ export function RunPage() {
       <section className="metric-grid run-metrics" aria-label="Run summary">
         <MetricCard label="Run status" value={data.status.replaceAll("_", " ")} detail={`Publication: ${data.publication_status.replaceAll("_", " ")}`} />
         <MetricCard label="Active findings" value={data.findings_count} detail={`${data.false_count} false · ${data.unverifiable_count} unverifiable`} />
-        <MetricCard label="Acceptance rate" value={acceptedRate} detail={metrics.isPending ? "Loading feedback outcomes" : metrics.data ? `${metrics.data.numerator} accepted / ${metrics.data.denominator} outcomes` : "Feedback metrics unavailable"} />
+        <MetricCard label="Acceptance rate" value={acceptedRate} detail={metrics.isPending ? "Loading repository feedback outcomes" : metrics.data ? `${metrics.data.numerator} accepted / ${metrics.data.denominator} repository outcomes` : "Repository feedback metrics unavailable"} />
       </section>
       {metrics.isError && <ErrorPanel error={metrics.error} />}
       {runFeedback.isError && <ErrorPanel error={runFeedback.error} />}

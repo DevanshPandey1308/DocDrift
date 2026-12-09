@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import unittest
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Self
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from cryptography.fernet import Fernet
 from docdrift_api.config import Settings
+from docdrift_api.dashboard import _digest
 from docdrift_api.main import _redact_oauth_callback_query, create_app
 from docdrift_api.models import DashboardSession
 from fastapi.testclient import TestClient
@@ -36,6 +38,31 @@ class _Session:
 
     def add(self, record: DashboardSession) -> None:
         self.records.append(record)
+
+
+class _LogoutSession:
+    def __init__(self, record: DashboardSession | None) -> None:
+        self.record = record
+        self.deleted: list[DashboardSession] = []
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    def begin(self) -> _Transaction:
+        return _Transaction()
+
+    async def scalar(self, _statement: object) -> DashboardSession | None:
+        return self.record
+
+    async def get(self, _model: type[DashboardSession], _record_id: int) -> DashboardSession | None:
+        return self.record
+
+    async def delete(self, record: DashboardSession) -> None:
+        self.deleted.append(record)
+        self.record = None
 
 
 class GitHubOAuthCallbackTests(unittest.TestCase):
@@ -110,7 +137,8 @@ class GitHubOAuthCallbackTests(unittest.TestCase):
         ):
             response, state = self.callback(client)
 
-        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.status_code, 303)
+        self.assertTrue(response.headers["location"].endswith("?auth_error=failed"))
         self.assertIn("stage=token_exchange", logs.output[0])
         self.assertIn("reason=incorrect_client_credentials", logs.output[0])
         self.assertIn("upstream_status=200", logs.output[0])
@@ -135,7 +163,8 @@ class GitHubOAuthCallbackTests(unittest.TestCase):
         ):
             response, state = self.callback(client)
 
-        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.status_code, 303)
+        self.assertTrue(response.headers["location"].endswith("?auth_error=failed"))
         self.assertIn("stage=github_identity", logs.output[0])
         self.assertIn("upstream_status=401", logs.output[0])
         self.assertNotIn("sensitive-oauth-access-token", logs.output[0])
@@ -168,9 +197,28 @@ class GitHubOAuthCallbackTests(unittest.TestCase):
                 params={"code": "sensitive-authorization-code", "state": invalid_state},
             )
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 303)
+        self.assertTrue(response.headers["location"].endswith("?auth_error=failed"))
         self.assertIn("stage=state_validation", logs.output[0])
         self.assertNotIn("sensitive-authorization-code", logs.output[0])
+        self.assertNotIn(state, logs.output[0])
+        self.assertEqual(self.requests, [])
+
+    def test_github_cancellation_returns_to_recoverable_welcome_state(self) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            self.fail("GitHub must not be contacted when authorization was cancelled")
+
+        with (
+            self.client(handler) as client,
+            self.assertLogs("docdrift_api.dashboard", level="WARNING") as logs,
+        ):
+            login = client.get("/auth/github/login")
+            state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+            response = client.get("/auth/github/callback", params={"state": state, "error": "access_denied"})
+
+        self.assertEqual(response.status_code, 303)
+        self.assertTrue(response.headers["location"].endswith("?auth_error=cancelled"))
+        self.assertIn("stage=authorization reason=authorization_cancelled", logs.output[0])
         self.assertNotIn(state, logs.output[0])
         self.assertEqual(self.requests, [])
 
@@ -181,3 +229,47 @@ class GitHubOAuthCallbackTests(unittest.TestCase):
         }
         _redact_oauth_callback_query(scope)
         self.assertEqual(scope["query_string"], b"page=2")
+
+    def test_expired_server_session_can_be_safely_logged_out(self) -> None:
+        csrf_token = "expired-session-csrf"
+        record = DashboardSession(
+            token_hash=_digest("expired-session-token"),
+            github_user_id=123,
+            github_login="maintainer",
+            encrypted_access_token="unused",
+            csrf_token_hash=_digest(csrf_token),
+            expires_at=datetime.now(UTC) - timedelta(seconds=1),
+        )
+        record.id = 17
+        database = _LogoutSession(record)
+        app = create_app(self.settings(), session_factory=lambda: database)  # type: ignore[arg-type]
+        with TestClient(app) as client:
+            client.cookies.set("docdrift_session", "expired-session-token")
+            client.cookies.set("docdrift_csrf", csrf_token)
+            response = client.post("/auth/logout", headers={"X-CSRF-Token": csrf_token})
+
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(database.deleted, [record])
+        self.assertIn("docdrift_session", response.headers["set-cookie"])
+        self.assertIn("Max-Age=0", response.headers["set-cookie"])
+
+    def test_logout_still_rejects_invalid_csrf_for_expired_session(self) -> None:
+        csrf_token = "expired-session-csrf"
+        record = DashboardSession(
+            token_hash=_digest("expired-session-token"),
+            github_user_id=123,
+            github_login="maintainer",
+            encrypted_access_token="unused",
+            csrf_token_hash=_digest(csrf_token),
+            expires_at=datetime.now(UTC) - timedelta(seconds=1),
+        )
+        record.id = 17
+        database = _LogoutSession(record)
+        app = create_app(self.settings(), session_factory=lambda: database)  # type: ignore[arg-type]
+        with TestClient(app) as client:
+            client.cookies.set("docdrift_session", "expired-session-token")
+            client.cookies.set("docdrift_csrf", csrf_token)
+            response = client.post("/auth/logout", headers={"X-CSRF-Token": "wrong-token"})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(database.deleted, [])

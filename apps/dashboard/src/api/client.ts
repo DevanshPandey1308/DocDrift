@@ -46,12 +46,17 @@ export type FeedbackCategory = "fix_accepted" | "fix_rejected" | "false_positive
 
 async function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): Promise<T> {
   if (!result.response.ok) {
+    if (result.response.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("docdrift:unauthorized"));
+    }
     const payload = typeof result.error === "object" && result.error !== null
       ? result.error as { detail?: unknown; error?: { message?: unknown } }
       : {};
-    const message = typeof payload.detail === "string" ? payload.detail
-      : typeof payload.error?.message === "string" ? payload.error.message
-      : `Request failed (${result.response.status}).`;
+    const message = result.response.status >= 500
+      ? "DocDrift could not complete this request. Try again in a moment."
+      : typeof payload.detail === "string" ? payload.detail
+        : typeof payload.error?.message === "string" ? payload.error.message
+          : `Request failed (${result.response.status}).`;
     throw new ApiError(result.response.status, message);
   }
   return result.data as T;
