@@ -233,3 +233,9 @@ selection, grounding gate and verification orchestration with and without the
 local model. See [`benchmark/llm/README.md`](llm/README.md) for the fixed labels,
 reproduction command, metric definitions and current live-inference status. This
 controlled set is not a human-labeled real-repository benchmark.
+
+Its live report includes positive-class recall, overall coverage, answerable
+accuracy/coverage, and abstentions on expected-true and expected-false cases.
+Use `--diagnostic --case <case-id>` for a bounded selection of up to six cases;
+the runner checkpoints incomplete work and writes unique run artifacts without
+overwriting earlier results.

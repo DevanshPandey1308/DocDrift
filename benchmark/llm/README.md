@@ -22,6 +22,45 @@ never counted as detections. FP counts include a false verdict on an
 expected-true or expected-abstain case; the expected-abstain case agreement is
 also shown separately.
 
+The score table reports positive-class recall for drift detection, but recall
+alone does not show whether expected-true claims were resolved. It also reports
+answerable accuracy and answerable coverage over cases labeled `true` or
+`false`. An abstention on either such case is unresolved and counts as incorrect
+for answerable accuracy. Expected-abstain cases are excluded from that
+answerable denominator and reported separately. Overall coverage still uses all
+cases.
+
+## Review of the recorded llama3.2:1b run
+
+The original `latest.json` and `latest.md` are retained unchanged. They record
+36 cases, 24 model calls, zero provider exceptions, 9,429 model-reported tokens,
+and 269.42 seconds elapsed. The per-case hybrid latency was 7.48 seconds mean
+and 15.71 seconds p95. There were no new conclusive verdicts over deterministic
+analysis.
+
+The 24 abstentions break down as follows from the saved `hybrid_explanation`
+and verification method: 9 valid model abstentions, 13 exact-quote citation
+rejections, 1 unrecognized evidence-reference rejection, and 1 verification
+timeout. No saved case reports malformed structured output or an evidence
+sufficiency-gate rejection. The 14 citation rejections occur before a model
+true/false verdict can pass the grounded validator. Because the artifact does
+not save the exact request snippets or raw provider response, those details
+cannot be reconstructed for the rejected calls. The `grounded_llm` method on
+all 24 cases confirms each reached the LLM path with selected evidence, but
+does not itself prove that the selected snippets were semantically sufficient.
+
+The old score's 100% recall is valid for its narrow positive class: the four
+expected-false drift cases were all predicted false, so `TP=4` and `FN=0`.
+It does not mean every answerable claim was resolved. Of 24 cases labeled true
+or false, only 12 received a conclusive verdict; 12 expected-true claims
+abstained. Recomputed across the saved predictions, answerable accuracy is
+12/24 (50%), answerable coverage is 12/24 (50%), and overall coverage is
+12/36 (33.33%). The 12 expected abstentions were also all abstained on; no
+unsupported conclusive answer was produced. Ground-truth labels were not
+changed. The duplicate-source and prompt-injection cases remain labeled true
+under the existing fixture policy, though the broad phrase “the default timeout”
+leaves their scope less precise than the one-function deterministic cases.
+
 ## Requirements and run
 
 The user must start Ollama locally and already have the chosen model installed.
@@ -45,15 +84,32 @@ python -m benchmark.llm_evaluation --run-deterministic
 python -m benchmark.llm_evaluation --run-live
 ```
 
+For a small diagnostic run, name at least one and no more than six case IDs;
+these are representative examples from the saved live outcomes:
+
+```powershell
+python -m benchmark.llm_evaluation --run-live --diagnostic `
+  --case ambiguous-consensus-02 `
+  --case prompt-injection-01 `
+  --case contradictory-source-02 `
+  --case insufficient-dynamic-evidence-01
+```
+
+Diagnostic-run aggregate metrics describe only that selected subset and are not
+directly comparable to the complete 36-case report.
+
 The evaluation requires a reachable Ollama `/api/version`, `/api/tags`, and
 `/api/chat` endpoint. It uses a 100,000-token run budget for the 36-case
 comparison; Ollama's prompt/evaluation token counts are model-reported counts,
 not hosted billing. The deterministic-only baseline is written to
 `benchmark/results/llm/deterministic.json` and `deterministic.md`. After a
 genuine live run, hybrid and paired deterministic results are written to
-`benchmark/results/llm/latest.json` and `latest.md` from the same in-memory
-result object. No live result is committed until one has actually run and been
-inspected.
+`benchmark/results/llm/diagnostic-<UTC timestamp>.json` or
+`run-<UTC timestamp>.json`, with a matching Markdown report. The runner never
+overwrites prior live results. It checkpoints atomic `.partial.json` and
+`.partial.md` files after each completed case; these remain marked incomplete
+if interrupted or timed out. The overall deadline is 600 seconds by default
+and can be lowered with `--overall-timeout-seconds`.
 
 For the Docker worker, container `localhost` is the container itself. Configure
 `DOCDRIFT_OLLAMA_BASE_URL` to a Docker-reachable local host/service address (for
@@ -65,10 +121,8 @@ PR jobs. LLM support remains disabled by default.
 
 ## Current execution status
 
-The repository environment contains the `llama3.2:1b` model manifest, but its
-Ollama API endpoint was not reachable during the current DD008 run. Attempts to
-start a local daemon were blocked by the execution environment's socket binding
-policy. No live model call or accuracy result is claimed. The API adapter and
-mocked regression tests validate transport and safety behavior only. Run the
-commands above from a shell where Ollama is reachable to produce the live
-artifacts.
+The saved live run was produced by the user in a normal Windows session and is
+reviewed above. During this follow-up, `http://127.0.0.1:11434/api/version` was
+unreachable from the Codex execution context, so no additional inference was
+attempted. A local daemon should be started in the user's normal Windows
+session; no model download is required by DocDrift.
