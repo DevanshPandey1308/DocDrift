@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://replace-with-api-host.up.railway.app/:path*"
+      "destination": "https://p01--docdrift-api--w7vnhqrzmq6y.code.run/:path*"
     }
   ]
 }

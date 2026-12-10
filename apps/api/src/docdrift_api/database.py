@@ -2,19 +2,31 @@
 
 from __future__ import annotations
 
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.ext.asyncio.engine import AsyncEngine
 
 
 def normalize_async_database_url(database_url: str) -> str:
-    """Ensure common PostgreSQL URLs select the asyncpg SQLAlchemy driver."""
-    if database_url.startswith("postgresql://"):
-        return database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-    if database_url.startswith("postgres://"):
-        return database_url.replace("postgres://", "postgresql+asyncpg://", 1)
-    if database_url.startswith("postgresql+asyncpg://"):
-        return database_url
-    raise ValueError("DOCDRIFT_DATABASE_URL must be a PostgreSQL URL using asyncpg.")
+    """Select asyncpg and translate libpq TLS mode to asyncpg's ``ssl`` option."""
+    url = make_url(database_url)
+    if url.drivername in {"postgres", "postgresql"}:
+        url = url.set(drivername="postgresql+asyncpg")
+    elif url.drivername != "postgresql+asyncpg":
+        raise ValueError("DOCDRIFT_DATABASE_URL must be a PostgreSQL URL using asyncpg.")
+
+    query = dict(url.query)
+    sslmode = query.pop("sslmode", None)
+    if sslmode is not None:
+        if "ssl" in query:
+            raise ValueError("DOCDRIFT_DATABASE_URL cannot contain both sslmode and ssl options.")
+        if isinstance(sslmode, tuple):
+            if len(sslmode) != 1:
+                raise ValueError("DOCDRIFT_DATABASE_URL must specify at most one sslmode.")
+            sslmode = sslmode[0]
+        query["ssl"] = sslmode
+    url = url.set(query=query)
+    return url.render_as_string(hide_password=False)
 
 
 def create_session_factory(
