@@ -135,6 +135,7 @@ class GitHubAppPrivateKeyConfigTests(unittest.TestCase):
         settings = Settings(**valid_settings)
         settings.validate_production_configuration(service="api")
         self.assertEqual(settings.environment, "production")
+        Settings(**{**valid_settings, "redis_url": "valkeys://user:pass@redis.example:6380/0"}).validate_production_configuration(service="api")
 
         with self.assertRaisesRegex(ValueError, "must use HTTPS"):
             Settings(**{**valid_settings, "dashboard_origin": "http://dashboard.example"}).validate_production_configuration(service="api")

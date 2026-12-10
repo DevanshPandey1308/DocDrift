@@ -10,10 +10,16 @@ def redis_settings_from_url(redis_url: str | None) -> RedisSettings:
     """Build explicit Redis settings without including credentials in errors."""
     if not redis_url:
         raise ValueError("DOCDRIFT_REDIS_URL must be configured.")
+    if redis_url.startswith("valkeys://"):
+        redis_url = "rediss://" + redis_url.removeprefix("valkeys://")
     try:
         settings = RedisSettings.from_dsn(redis_url)
     except (TypeError, ValueError, RuntimeError) as error:
-        raise ValueError("DOCDRIFT_REDIS_URL must be a valid redis:// or rediss:// URL.") from error
+        raise ValueError(
+            "DOCDRIFT_REDIS_URL must be a valid redis://, rediss://, or valkeys:// URL."
+        ) from error
+    if settings.ssl:
+        settings.ssl_check_hostname = True
     settings.conn_timeout = 1
     settings.conn_retries = 1
     settings.conn_retry_delay = 1

@@ -89,6 +89,10 @@ class InfrastructureFileTests(unittest.TestCase):
         self.assertRegex(dockerfile, r"apt-get install .*git")
         self.assertRegex(dockerfile, r"(?m)^USER\s+docdrift\s*$")
         self.assertIn(".[api,llm]", dockerfile)
+        self.assertIn(
+            'CMD ["sh", "-c", "exec uvicorn docdrift_api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]',
+            dockerfile,
+        )
 
     def test_environment_example_matches_application_configuration(self) -> None:
         example = (ROOT / ".env.example").read_text(encoding="utf-8")

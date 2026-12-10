@@ -21,3 +21,5 @@ RUN python -m pip install --upgrade pip \
 USER docdrift
 
 EXPOSE 8000
+
+CMD ["sh", "-c", "exec uvicorn docdrift_api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

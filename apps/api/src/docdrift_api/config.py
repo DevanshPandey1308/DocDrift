@@ -198,11 +198,11 @@ class Settings:
             )
         redis_url = urlsplit(self.redis_url or "")
         redis_host = redis_url.hostname or ""
-        if redis_url.scheme not in {"redis", "rediss"} or not redis_host:
+        if redis_url.scheme not in {"redis", "rediss", "valkeys"} or not redis_host:
             raise ValueError("Production DOCDRIFT_REDIS_URL must be a Redis or TLS Valkey URL with a hostname.")
         private_redis_host = redis_host in {"localhost", "127.0.0.1", "::1", "redis"} or redis_host.endswith(".railway.internal")
-        if redis_url.scheme != "rediss" and not private_redis_host:
-            raise ValueError("Production DOCDRIFT_REDIS_URL must use rediss:// outside a private service network.")
+        if redis_url.scheme not in {"rediss", "valkeys"} and not private_redis_host:
+            raise ValueError("Production DOCDRIFT_REDIS_URL must use rediss:// or valkeys:// outside a private service network.")
         if service == "api":
             redirect = urlsplit(self.dashboard_oauth_redirect_uri)
             dashboard_origin = urlsplit(self.dashboard_origin)

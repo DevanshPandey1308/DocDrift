@@ -18,9 +18,23 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(settings.username, "user")
         self.assertEqual(settings.password, "secret")
         self.assertTrue(settings.ssl)
+        self.assertEqual(settings.ssl_cert_reqs, "required")
+        self.assertTrue(settings.ssl_check_hostname)
         self.assertEqual(settings.conn_timeout, 1)
         self.assertEqual(settings.conn_retries, 1)
         self.assertEqual(settings.conn_retry_delay, 1)
+
+    def test_aiven_valkeys_dsn_uses_rediss_with_hostname_verification(self) -> None:
+        settings = redis_settings_from_url("valkeys://user:secret@redis.example:6380/4")
+
+        self.assertEqual(settings.host, "redis.example")
+        self.assertEqual(settings.port, 6380)
+        self.assertEqual(settings.database, 4)
+        self.assertEqual(settings.username, "user")
+        self.assertEqual(settings.password, "secret")
+        self.assertTrue(settings.ssl)
+        self.assertEqual(settings.ssl_cert_reqs, "required")
+        self.assertTrue(settings.ssl_check_hostname)
 
     def test_missing_or_invalid_redis_configuration_is_reported_safely(self) -> None:
         for value in (None, "https://user:secret@example.invalid"):
