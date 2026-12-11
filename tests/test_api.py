@@ -11,6 +11,7 @@ from docdrift_api import app, create_app
 from docdrift_api.config import Settings
 from docdrift_api.persistence import PersistenceResult
 from docdrift_api.queue import run_job_id
+from docdrift_api.routes import _database_error_diagnostics
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
@@ -160,7 +161,21 @@ class ApiTests(unittest.TestCase):
         self.assertIn("category=connection_or_query_failure", rendered_logs)
         self.assertNotIn(secret_text, rendered_logs)
         record = logs.records[0]
-        self.assertEqual(record.message, "database_readiness_failed category=connection_or_query_failure error_type=SQLAlchemyError cause_type=SQLAlchemyError sqlstate=none")
+        self.assertEqual(
+            record.message,
+            "database_readiness_failed category=connection_or_query_failure "
+            "error_type=SQLAlchemyError cause_type=SQLAlchemyError sqlstate=none file_role=none",
+        )
+
+    def test_missing_tls_file_diagnostic_never_includes_its_path(self) -> None:
+        private_path = "C:/private/do-not-log-ca.pem"
+        error = FileNotFoundError(2, "No such file or directory", private_path)
+
+        diagnostics = _database_error_diagnostics(error)
+
+        self.assertEqual(diagnostics["category"], "missing_file_dependency")
+        self.assertEqual(diagnostics["file_role"], "configured_tls_file")
+        self.assertNotIn(private_path, repr(diagnostics))
 
     def test_app_imports_and_initializes_without_infrastructure_credentials(self) -> None:
         self.assertIsInstance(app, FastAPI)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from pathlib import Path
 from typing import Literal, cast
 
 from arq.connections import ArqRedis
@@ -45,6 +46,8 @@ def _database_error_diagnostics(error: Exception) -> dict[str, str]:
         hint in descriptions for hint in ("certificate verify", "hostname mismatch", "ssl error")
     ):
         category = "tls_verification"
+    elif any(isinstance(item, FileNotFoundError) for item in chain):
+        category = "missing_file_dependency"
     elif (sqlstate or "").startswith("28") or "authentication failed" in descriptions:
         category = "authentication"
     elif any("timeout" in name.lower() for name in error_types) or "timed out" in descriptions:
@@ -61,6 +64,16 @@ def _database_error_diagnostics(error: Exception) -> dict[str, str]:
         "error_type": error_types[0],
         "cause_type": error_types[-1],
     }
+    missing_file = next((item for item in chain if isinstance(item, FileNotFoundError)), None)
+    if missing_file is not None:
+        filename = getattr(missing_file, "filename", None)
+        basename = Path(filename).name.lower() if isinstance(filename, str) else ""
+        if basename in {"ca-certificates.crt", "ca-bundle.crt", "cert.pem", "ca.pem"}:
+            diagnostics["file_role"] = "system_trust_store"
+        elif Path(basename).suffix in {".pem", ".crt", ".cer"}:
+            diagnostics["file_role"] = "configured_tls_file"
+        else:
+            diagnostics["file_role"] = "unspecified_file"
     if sqlstate is not None:
         diagnostics["sqlstate"] = sqlstate
     return diagnostics
@@ -122,11 +135,12 @@ def create_health_router(settings: Settings) -> APIRouter:
             database_ok = False
             diagnostics = _database_error_diagnostics(error)
             logger.warning(
-                "database_readiness_failed category=%s error_type=%s cause_type=%s sqlstate=%s",
+                "database_readiness_failed category=%s error_type=%s cause_type=%s sqlstate=%s file_role=%s",
                 diagnostics["category"],
                 diagnostics["error_type"],
                 diagnostics["cause_type"],
                 diagnostics.get("sqlstate", "none"),
+                diagnostics.get("file_role", "none"),
             )
         try:
             if pool is not None:
