@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 from typing import Literal, cast
 
 from arq.connections import ArqRedis
@@ -17,6 +19,51 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from .config import Settings
 
 SERVICE_NAME = "docdrift-api"
+logger = logging.getLogger(__name__)
+
+
+def _database_error_diagnostics(error: Exception) -> dict[str, str]:
+    """Return allowlisted readiness diagnostics without exception text or URLs."""
+    chain: list[BaseException] = []
+    current: BaseException | None = error
+    while current is not None and current not in chain:
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+
+    error_types = [type(item).__name__ for item in chain]
+    sqlstate = next(
+        (
+            state
+            for item in chain
+            if isinstance((state := getattr(item, "sqlstate", None)), str)
+            and re.fullmatch(r"[0-9A-Z]{5}", state)
+        ),
+        None,
+    )
+    descriptions = " ".join(str(item).lower() for item in chain)
+    if any("ssl" in name.lower() or "certificate" in name.lower() for name in error_types) or any(
+        hint in descriptions for hint in ("certificate verify", "hostname mismatch", "ssl error")
+    ):
+        category = "tls_verification"
+    elif (sqlstate or "").startswith("28") or "authentication failed" in descriptions:
+        category = "authentication"
+    elif any("timeout" in name.lower() for name in error_types) or "timed out" in descriptions:
+        category = "timeout"
+    elif any("gaierror" in name.lower() for name in error_types) or "name or service not known" in descriptions:
+        category = "name_resolution"
+    elif "refused" in descriptions:
+        category = "connection_refused"
+    else:
+        category = "connection_or_query_failure"
+
+    diagnostics = {
+        "category": category,
+        "error_type": error_types[0],
+        "cause_type": error_types[-1],
+    }
+    if sqlstate is not None:
+        diagnostics["sqlstate"] = sqlstate
+    return diagnostics
 
 
 class HealthResponse(BaseModel):
@@ -71,8 +118,12 @@ def create_health_router(settings: Settings) -> APIRouter:
                     timeout=2,
                 )
                 database_ok = True
-        except (SQLAlchemyError, TimeoutError, OSError, RuntimeError):
+        except (SQLAlchemyError, TimeoutError, OSError, RuntimeError) as error:
             database_ok = False
+            logger.warning(
+                "database_readiness_failed",
+                extra={"diagnostics": _database_error_diagnostics(error)},
+            )
         try:
             if pool is not None:
                 await asyncio.wait_for(_queue_probe(cast(ArqRedis, pool)), timeout=2)

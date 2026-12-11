@@ -141,6 +141,33 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json()["database"], "ok")
         self.assertEqual(response.json()["queue"], "ok")
 
+    def test_readiness_logs_sanitized_database_failure_diagnostics(self) -> None:
+        secret_text = "postgresql://private-user:do-not-log@private-host/database"
+        client = self._database_client()
+        with (
+            self.assertLogs("docdrift_api.routes", level="WARNING") as logs,
+            patch(
+                "docdrift_api.routes._database_probe",
+                new=AsyncMock(side_effect=SQLAlchemyError(secret_text)),
+            ),
+        ):
+            response = client.get("/ready")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["database"], "unavailable")
+        rendered_logs = "\n".join(logs.output)
+        self.assertIn("database_readiness_failed", rendered_logs)
+        self.assertNotIn(secret_text, rendered_logs)
+        record = logs.records[0]
+        self.assertEqual(
+            record.diagnostics,
+            {
+                "category": "connection_or_query_failure",
+                "error_type": "SQLAlchemyError",
+                "cause_type": "SQLAlchemyError",
+            },
+        )
+
     def test_app_imports_and_initializes_without_infrastructure_credentials(self) -> None:
         self.assertIsInstance(app, FastAPI)
         response = self.client.get("/health")
