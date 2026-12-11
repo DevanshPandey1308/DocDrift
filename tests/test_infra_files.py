@@ -128,6 +128,10 @@ class InfrastructureFileTests(unittest.TestCase):
         destination = vercel["rewrites"][0]["destination"]
         self.assertTrue(destination.startswith("https://"))
         self.assertTrue(destination.endswith("/:path*"))
+        self.assertEqual(
+            vercel["rewrites"][1],
+            {"source": "/(.*)", "destination": "/index.html"},
+        )
 
 
 if __name__ == "__main__":

@@ -3,6 +3,10 @@
     {
       "source": "/api/:path*",
       "destination": "https://p01--docdrift-api--w7vnhqrzmq6y.code.run/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ]
 }
