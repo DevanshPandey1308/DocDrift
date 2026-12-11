@@ -68,6 +68,20 @@ The API handles authentication, webhook intake, persistence, and job submission.
 - **Repository controls** preview `.docdrift.yml` exclusions, claim ignores, severity, and comment limits; maintainers commit the file themselves.
 - **Local tools** include the Python CLI and an optional read-only stdio MCP server. See [MCP documentation](docs/mcp.md).
 
+## Product Showcase
+
+**Dashboard overview** — Connected repositories, analysis activity, and feedback metrics.
+
+![DocDrift dashboard overview showing repository navigation, analysis metrics, connected repository, and recent pull request runs](docs/images/dashboard-overview.png)
+
+**Drift analysis** — A completed pull request run with the documentation claim, source evidence, and verified correction preview.
+
+![DocDrift analysis for pull request 2 showing a default-value finding, its Python source evidence, and a verified correction suggestion](docs/images/drift-analysis.png)
+
+**GitHub integration** — An existing pull request review comment shows the mismatch, evidence, verified suggestion, and passing check status.
+
+![GitHub pull request 2 showing DocDrift mismatch evidence, a verified correction suggestion, and passing checks](docs/images/github-integration.png)
+
 ## Design decisions
 
 - **Deterministic first:** static checks decide supported claims; the optional LLM is not the sole authority.
