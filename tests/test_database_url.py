@@ -1,40 +1,44 @@
 from __future__ import annotations
 
 import os
-import tempfile
+import ssl
 import unittest
-from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from docdrift_api.config import Settings
-from docdrift_api.database import normalize_async_database_url
+from docdrift_api.database import asyncpg_connect_args, normalize_async_database_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 
 class DatabaseUrlTests(unittest.TestCase):
-    def test_verified_tls_uses_existing_system_ca_bundle_for_asyncpg(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            ca_bundle = Path(directory) / "system-ca-bundle.crt"
-            ca_bundle.write_text("test bundle placeholder", encoding="ascii")
-            with patch(
-                "docdrift_api.database.ssl.get_default_verify_paths",
-                return_value=SimpleNamespace(cafile=str(ca_bundle)),
-            ):
-                url = normalize_async_database_url(
-                    "postgresql://user:password@db.example/docdrift?sslmode=verify-full"
-                )
+    def test_verified_tls_uses_platform_trust_and_hostname_verification(self) -> None:
+        with patch(
+            "docdrift_api.database.ssl.create_default_context",
+            return_value=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+        ) as create_context:
+            connect_args = asyncpg_connect_args(
+                "postgresql+asyncpg://user:password@db.example/docdrift?ssl=verify-full"
+            )
 
-        engine = create_async_engine(url)
-        try:
-            self.assertEqual(engine.url.query["ssl"], "verify-full")
-            self.assertIn("sslrootcert", engine.url.query)
-            self.assertEqual(engine.url.query["sslrootcert"], str(ca_bundle))
-            _, connect_args = engine.sync_engine.dialect.create_connect_args(engine.url)
-            self.assertEqual(connect_args["ssl"], "verify-full")
-            self.assertEqual(connect_args["sslrootcert"], str(ca_bundle))
-        finally:
-            engine.sync_engine.dispose()
+        context = connect_args["ssl"]
+        create_context.assert_called_once_with()
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+
+    def test_verify_ca_keeps_certificate_validation_without_hostname_check(self) -> None:
+        connect_args = asyncpg_connect_args(
+            "postgresql+asyncpg://user:password@db.example/docdrift?ssl=verify-ca"
+        )
+        self.assertFalse(connect_args["ssl"].check_hostname)
+        self.assertEqual(connect_args["ssl"].verify_mode, ssl.CERT_REQUIRED)
+
+    def test_non_verification_modes_keep_asyncpg_default_ssl_argument(self) -> None:
+        self.assertEqual(
+            asyncpg_connect_args(
+                "postgresql+asyncpg://user:password@db.example/docdrift?ssl=require"
+            ),
+            {},
+        )
 
     def test_normalization_maps_tls_mode_to_asyncpg_ssl_option(self) -> None:
         url = normalize_async_database_url(
@@ -46,6 +50,7 @@ class DatabaseUrlTests(unittest.TestCase):
             _, connect_args = engine.sync_engine.dialect.create_connect_args(engine.url)
             self.assertEqual(connect_args["ssl"], "verify-full")
             self.assertEqual(connect_args["application_name"], "docdrift")
+            self.assertNotIn("sslrootcert", connect_args)
             self.assertNotIn("sslmode", connect_args)
             self.assertEqual(engine.url.drivername, "postgresql+asyncpg")
         finally:

@@ -14,7 +14,7 @@ API_SOURCE = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(API_SOURCE))
 
 from docdrift_api.config import normalize_production_database_url
-from docdrift_api.database import normalize_async_database_url
+from docdrift_api.database import asyncpg_connect_args, normalize_async_database_url
 from docdrift_api.models import Base
 
 config = context.config
@@ -59,6 +59,7 @@ async def run_migrations_online() -> None:
         section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=asyncpg_connect_args(section["sqlalchemy.url"]),
     )
     async with connectable.connect() as connection:
         await connection.run_sync(_run_sync_migrations)
