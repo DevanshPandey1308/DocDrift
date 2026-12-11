@@ -120,9 +120,13 @@ def create_health_router(settings: Settings) -> APIRouter:
                 database_ok = True
         except (SQLAlchemyError, TimeoutError, OSError, RuntimeError) as error:
             database_ok = False
+            diagnostics = _database_error_diagnostics(error)
             logger.warning(
-                "database_readiness_failed",
-                extra={"diagnostics": _database_error_diagnostics(error)},
+                "database_readiness_failed category=%s error_type=%s cause_type=%s sqlstate=%s",
+                diagnostics["category"],
+                diagnostics["error_type"],
+                diagnostics["cause_type"],
+                diagnostics.get("sqlstate", "none"),
             )
         try:
             if pool is not None:

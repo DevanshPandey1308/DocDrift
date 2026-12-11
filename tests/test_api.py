@@ -157,16 +157,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json()["database"], "unavailable")
         rendered_logs = "\n".join(logs.output)
         self.assertIn("database_readiness_failed", rendered_logs)
+        self.assertIn("category=connection_or_query_failure", rendered_logs)
         self.assertNotIn(secret_text, rendered_logs)
         record = logs.records[0]
-        self.assertEqual(
-            record.diagnostics,
-            {
-                "category": "connection_or_query_failure",
-                "error_type": "SQLAlchemyError",
-                "cause_type": "SQLAlchemyError",
-            },
-        )
+        self.assertEqual(record.message, "database_readiness_failed category=connection_or_query_failure error_type=SQLAlchemyError cause_type=SQLAlchemyError sqlstate=none")
 
     def test_app_imports_and_initializes_without_infrastructure_credentials(self) -> None:
         self.assertIsInstance(app, FastAPI)
