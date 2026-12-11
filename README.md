@@ -25,13 +25,13 @@ Findings include document locations and source evidence. Eligible corrections ar
 | Area | Implemented behavior |
 |---|---|
 | Pull request analysis | Signed GitHub webhook intake, delivery deduplication, persisted jobs, and asynchronous ARQ processing. |
-| Claim verification | Markdown extraction and deterministic checks for supported function parameters and defaults, CLI flags, environment reads/defaults, repository paths, Python version metadata, and static HTTP routes. |
+| Claim verification | Deterministic checks for supported structured claims about Python parameters/defaults, CLI flags, environment reads/defaults, repository paths, Python versions, and static routes. Dynamic behavior and arbitrary prose are not evaluated; uncertain cases abstain. See [supported claims](docs/supported-claims.md). |
 | Evidence | Findings retain document locations and source snippets. Missing or ambiguous evidence generally produces an `unverifiable` result. |
 | Corrections | Selected default-value mismatches can receive deterministic corrections; optional provider-generated candidates must pass edited-region re-verification and publication guards. |
 | GitHub reporting | Check Runs, summary comments, and eligible inline findings or verified suggestions, with stale-head and idempotency protections. |
-| Dashboard | GitHub OAuth, user-scoped repository discovery, explicit monitoring selection, analysis history, evidence, published correction previews, and feedback metrics. |
+| Dashboard | GitHub OAuth, user-scoped repository discovery, explicit monitoring selection, analysis history, evidence, published correction previews, and feedback metrics. See [dashboard details](docs/dashboard.md). |
 | Repository settings | A validated `.docdrift.yml` preview supports documented exclusions, claim ignores, severity, and comment limits. The maintainer commits the file to the repository. |
-| Local tools | A Python CLI and optional read-only stdio MCP server reuse the deterministic core. |
+| Local tools | A Python CLI and optional local, read-only stdio MCP server reuse the deterministic core. See [MCP documentation](docs/mcp.md). |
 
 Private repository analysis is supported through a short-lived, repository-scoped GitHub App token and a bounded archive checkout. Access still depends on the user's GitHub permissions and the App installation. Private scans use a conservative full scan; an unconfirmed diff disables inline suggestions.
 
@@ -56,7 +56,7 @@ flowchart LR
     GH -->|Check Runs and review comments| Dev
 ```
 
-The API validates webhook signatures, persists delivery/run state, and enqueues work. The separate worker retrieves the pull request revision, runs analysis, persists findings, and publishes results. The dashboard uses the API's same-origin `/api` proxy. PostgreSQL stores application history; Valkey carries background jobs. The hosted LLM verification option is disabled.
+The API validates webhook signatures, persists delivery/run state, and enqueues work. The separate worker retrieves the pull request revision, runs analysis, persists findings, and publishes results. The dashboard uses the API's same-origin `/api` proxy. PostgreSQL stores application history; Valkey carries background jobs. The hosted LLM verification option is disabled. See the [architecture guide](docs/architecture.md) for verification and publication boundaries.
 
 ## How a pull request is checked
 
@@ -81,7 +81,7 @@ For example, if the source declares `connect(timeout=120)` while the documentati
 | Persistence | PostgreSQL, SQLAlchemy async, Alembic |
 | Background work | ARQ and Redis-compatible Valkey |
 | GitHub integration | GitHub App webhooks, OAuth user authorization, Checks and review APIs |
-| Optional AI | Anthropic API or local Ollama; disabled in the hosted deployment |
+| Optional AI | Anthropic API or local Ollama; opt-in, disabled in the hosted deployment, and experimental (no added correct resolutions in the available live evaluation) |
 | Security | HMAC webhook validation, HTTPS/TLS, encrypted OAuth tokens, secure sessions and CSRF checks |
 | Packaging and CI | Docker, Docker Compose, GitHub Actions, pytest, Ruff, mypy, Vitest, ESLint, TypeScript |
 
@@ -174,22 +174,20 @@ docdrift check --repo . --docs docs --source packages
 
 The optional MCP adapter can be installed with `python -m pip install -e ".[mcp]"`; its tools run local deterministic scans and bounded evidence inspection over stdio. See [MCP documentation](docs/mcp.md).
 
-## Security and reliability boundaries
+## Security & Reliability
 
-- GitHub webhook bodies are size-bounded and must pass SHA-256 HMAC validation before processing.
-- OAuth state is time-limited and integrity-protected. Mutating dashboard requests require CSRF validation; session cookies are secure in production and OAuth tokens are encrypted at rest.
-- Repository and analysis access is checked against the signed-in user's GitHub access, active App installation, and explicit monitoring selection.
-- Delivery/run handling is idempotent. Worker retries are bounded; publication checks the current pull request revision before posting.
-- The engine parses source statically and does not execute repository code. Provider inputs are bounded, structured, citation-checked, and subject to deterministic evidence sufficiency.
-- Candidate corrections are not published unless the edited document region verifies and the target is valid for the current pull request diff.
+- Webhook bodies are size-bounded and SHA-256 HMAC-verified; delivery handling is idempotent, worker retries are bounded, and publication checks the current pull request revision.
+- OAuth state is time-limited and integrity-protected. Mutating requests require CSRF validation; production cookies are secure and OAuth tokens are encrypted at rest.
+- Repository and analysis access is scoped to the user's GitHub access, an active App installation, and explicit monitoring selection.
+- Source is parsed statically, never executed. Optional provider inputs are bounded and citation-checked; corrections require edited-region verification and a valid current diff target.
 
-These controls describe implemented boundaries; they are not a claim that DocDrift has passed a comprehensive security audit.
+These are implemented safeguards, not a claim of comprehensive security certification.
 
-## Testing and evaluation
+## Testing & Benchmarks
 
-The GitHub Actions workflow runs Python tests, Ruff, scoped Mypy, a reproducible synthetic benchmark and baseline check, a repository dogfood scan, and dashboard lint, typecheck, and unit tests. Dashboard production builds are also available locally.
+GitHub Actions runs Python tests, Ruff, scoped Mypy, a synthetic benchmark and baseline check, a repository dogfood scan, and dashboard lint, typecheck, and unit tests.
 
-The committed benchmark evaluates generated repositories, not human-labeled real projects. The recorded evaluation used engine revision `cd859c8`; later code changes may affect results. For seed 1337 and 60 synthetic repositories (1,080 labeled statements), it reported precision **1.000**, recall **0.809**, and F1 **0.895** (106 true positives, 0 false positives, 25 false negatives). Across three committed seeds, precision was 1.000 and recall ranged from 0.809 to 0.840. These results measure this synthetic dataset and harness only; real-world precision and recall are not established. The 0 false positives are 0 per 60 simulated repository/PR cases, not a real-world false-positive rate. See [benchmark results](benchmark/results/dd011/README.md) for per-type results, metric definitions, and reproduction commands.
+The committed synthetic evaluation used engine revision `cd859c8`; later code changes may affect results. On seed 1337 (60 generated repositories, 1,080 labeled statements), it reported precision **1.000**, recall **0.809**, and F1 **0.895** (TP 106, FP 0, FN 25). Across three seeds, recall ranged from **0.809 to 0.840**. These generated cases do not establish real-world accuracy; the 0 false positives are per 60 simulated repository/PR cases. See [benchmark methodology](benchmark/README.md) and [evaluation reports](benchmark/results/dd011/README.md) for definitions and reproduction details.
 
 Run the main checks from the repository root after installing `.[api,dev]`:
 
@@ -209,26 +207,8 @@ npm --prefix apps/dashboard test -- --reporter=dot
 npm --prefix apps/dashboard run build
 ```
 
-## Scope and limitations
-
-Verification is strongest for supported, structured technical claims. Arbitrary natural-language explanations, dynamic Python behavior, all framework route patterns, and every CLI declaration are not comprehensively checked. Python source is the primary indexed implementation language. An `unverifiable` result is an abstention, not proof of correctness or drift.
-
-LLM-assisted verification is optional and disabled in the hosted configuration. It has not demonstrated additional correct resolutions in the available live evaluation, so it should be treated as experimental. Synthetic benchmark performance is not production accuracy. Public and private repository behavior depends on the GitHub App's granted access, and private scans may omit inline suggestions when the exact diff cannot be confirmed.
-
-Repository settings are supplied through `.docdrift.yml`; the dashboard can preview the supported configuration but does not commit it to a repository. The MCP server is a local read-only adapter, not a hosted dashboard or GitHub integration.
-
 ## Author
 
 **Devansh Pandey** — developer and creator of DocDrift.
 
 GitHub: [DevanshPandey1308](https://github.com/DevanshPandey1308)
-
-## Further documentation
-
-- [Architecture and verification contract](docs/architecture.md)
-- [Supported claims and abstention behavior](docs/supported-claims.md)
-- [Dashboard configuration](docs/dashboard.md)
-- [MCP server](docs/mcp.md)
-- [Synthetic benchmark methodology](benchmark/README.md)
-- [Real-repository evaluation review packet](benchmark/real/REVIEW.md)
-- [Docker Compose configuration](docker-compose.yml)
