@@ -124,7 +124,9 @@ class InfrastructureFileTests(unittest.TestCase):
         )
         vercel = _load_yaml(ROOT / "apps/dashboard/vercel.json")
         self.assertEqual(vercel["rewrites"][0]["source"], "/api/:path*")
-        self.assertIn("replace-with-api-host", vercel["rewrites"][0]["destination"])
+        destination = vercel["rewrites"][0]["destination"]
+        self.assertTrue(destination.startswith("https://"))
+        self.assertTrue(destination.endswith("/:path*"))
 
 
 if __name__ == "__main__":

@@ -58,6 +58,49 @@ pg_restore --no-owner --exit-on-error --dbname="$env:PGDATABASE" "docdrift-backu
 
 Protect and encrypt the dump at rest, restrict retention/access, and delete temporary copies after a successful restore rehearsal. Provider-specific SSL configuration may differ; follow that provider's documented driver settings.
 
+## DD014 deployment checkpoint — 2026-12-10
+
+This checkpoint supersedes earlier statements in this document that no hosted resources exist. It records the observed state at the end of the 2026-12-10 deployment session; it is not a production-readiness sign-off.
+
+### Completed today
+
+- Confirmed the local branch is `main` at `d64331a`; the four existing untracked LLM benchmark artifacts remain present and untouched. No credentials or benchmark artifacts were changed, staged, or committed in this session.
+- Used a temporary, secret-safe API startup diagnostic to inspect only database URL structure. It confirmed the runtime URL was present, had a parseable scheme and hostname, had a query string, and had exactly one `sslmode` value. It also confirmed that this mode was not `verify-ca` or `verify-full`, which production startup requires.
+- Restored the API's Docker runtime mode to **Default configuration** and saved it. Northflank then showed deployment `docdrift-api-64886bcf97` running on commit `d64331a` with zero restarts at 2026-12-10 17:27:59 UTC. No custom diagnostic command should remain configured.
+- Confirmed the Northflank API service remains configured for the existing small Sandbox allocation (0.1 vCPU, 256 MB); no plan upgrade or paid resource was requested.
+
+### PostgreSQL TLS failure: confirmed evidence and limits
+
+The concrete startup failure is the application's production configuration guard: it rejects `DOCDRIFT_DATABASE_URL` unless its parsed `sslmode` is exactly `verify-ca` or `verify-full`. The safe runtime diagnostic confirmed one `sslmode` parameter exists but is not either accepted value. Thus the running process's effective value did not match the required mode, despite the owner's report that the saved provider setting contains `sslmode=verify-full`. This establishes an effective-configuration mismatch as the immediate cause; it does **not** establish which Northflank variable or substitution caused it, nor the actual disallowed value. No secret-bearing URI was printed or retrieved. The attempted follow-up comparison against the inherited add-on variable was not verified in logs. TLS verification was not disabled.
+
+### Changes and tests today
+
+- Northflank configuration actions: restarted dependents of the existing production secret group, temporarily set two secret-safe diagnostic CMD overrides, then selected and saved **Default configuration**. No secret values or GitHub settings were edited in this session.
+- The diagnostic outputs were sanitized structural booleans/counts only. No source changes or test commands were run tonight.
+- A public `/ready` request made just after the restored deployment appeared running returned an upstream connection-reset/connect error. It therefore remains unverified whether the restored image completed application startup. The latest deployment's startup logs and readiness must be checked before calling the API healthy.
+- No migration, worker, Valkey, OAuth, repository-selection, webhook, hosted PR-analysis, GitHub check, findings/correction publication, dashboard-result, idle-laptop-independence, or final billing verification was completed in this session. These are pending, not passed.
+
+### Resume point
+
+Resume by opening Northflank **docdrift-api → Deployments**, selecting deployment `docdrift-api-64886bcf97` (commit `d64331a`), and inspecting its logs and container exit reason. First confirm its runtime command is **Default configuration**; do not re-enable a diagnostic override. If startup still fails, continue with a bounded, secret-safe diagnostic of the effective and inherited PostgreSQL URL structure, without printing either value. Establish why the effective `sslmode` differs from the saved setting before changing configuration. Then verify `/ready`, database TLS/migrations, Valkey, worker health, frontend proxy, GitHub OAuth/webhook and one genuine hosted PR workflow. Recheck free-tier resource usage/billing last. Preserve the four untracked benchmark files and do not reset or recreate data/volumes.
+
+## DD014 deployment checkpoint — 2026-12-11
+
+### Confirmed PostgreSQL TLS startup root cause
+
+The Northflank PostgreSQL add-on URI already contains one query parameter, `sslmode=require`. The saved secret-group template appended `?sslmode=verify-full` to that complete URI. Northflank performs literal variable substitution rather than editing URL query parameters, so the extra `?` was concatenated into the existing query value instead of replacing `require`. Secret-safe runtime diagnostics confirmed the add-on URI had one `require` mode while the effective application URI had one mode that was neither `require` nor a verified mode. The API therefore failed the production TLS validation guard at startup. This is a URL construction/configuration interaction, not missing environment injection.
+
+### Fix and validation
+
+- Production settings now remove only the known exact appended `?sslmode=verify-full` suffix when it follows an existing query, then convert the provider-generated external `sslmode=require` to `sslmode=verify-full`. Other query options are preserved. Duplicate/conflicting TLS options remain rejected, and TLS certificate plus hostname verification remain enabled.
+- Alembic uses the same production URL normalization before translating `sslmode` to asyncpg's `ssl` option, so migrations and API/worker startup use the same verified TLS mode.
+- Added a regression test for the malformed concatenated URI and updated the Vercel infrastructure test to check the current HTTPS rewrite contract rather than an obsolete placeholder hostname.
+- Focused database/configuration tests: 17 passed, 9 subtests passed. Full Python suite: 374 passed, 11 skipped, 188 subtests passed. Ruff, scoped mypy and Python compilation checks passed. The full run emitted 10 existing Starlette cookie deprecation warnings.
+
+### Deployment state and resume point
+
+These changes have been validated locally but must be committed and deployed before production can be considered recovered. The currently running API image is still the prior commit and the latest production startup logs report the TLS validation failure. After deployment, confirm the API reaches readiness, run migrations through the existing supported migration service, then verify worker and Valkey connectivity, OAuth/repository sync, and a hosted pull-request workflow. Do not expose the URI in diagnostics; report only parsed TLS mode and connection outcome. Preserve the four untracked LLM benchmark artifacts.
+
 ## Free-tier fit and operational limitations
 
 Free-tier availability, quotas, terms, and idling behavior change. Recheck official plan pages before selecting providers. Checked 2026-12-10:

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 API_SOURCE = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(API_SOURCE))
 
+from docdrift_api.config import normalize_production_database_url
 from docdrift_api.database import normalize_async_database_url
 from docdrift_api.models import Base
 
@@ -27,7 +28,10 @@ def _database_url() -> str:
     url = os.getenv("DOCDRIFT_DATABASE_URL")
     if not url or not url.strip():
         raise RuntimeError("Set DOCDRIFT_DATABASE_URL before running Alembic.")
-    return normalize_async_database_url(url.strip())
+    url = url.strip()
+    if os.getenv("DOCDRIFT_ENVIRONMENT", "development").strip().lower() == "production":
+        url = normalize_production_database_url(url)
+    return normalize_async_database_url(url)
 
 
 def run_migrations_offline() -> None:

@@ -12,10 +12,49 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+from sqlalchemy.engine import make_url
 
 DEFAULT_TITLE = "DocDrift API"
 DEFAULT_VERSION = "0.1.0"
 MAX_LLM_RUN_TOKEN_BUDGET = 100_000
+
+
+def normalize_production_database_url(database_url: str) -> str:
+    """Normalize Northflank's generated PostgreSQL URI for verified TLS."""
+    # Northflank's POSTGRES_URI already has a query string (including
+    # sslmode=require). Appending ``?sslmode=verify-full`` in a template does
+    # not replace that query: the second question mark becomes part of the
+    # final existing query value. Remove only this known, exact accidental
+    # suffix when it follows an existing query string.
+    appended_tls_suffix = "?sslmode=verify-full"
+    had_appended_tls_suffix = False
+    prefix, separator, _suffix = database_url.rpartition(appended_tls_suffix)
+    if separator and "?" in prefix:
+        database_url = prefix
+        had_appended_tls_suffix = True
+
+    url = make_url(database_url)
+    host = url.host or ""
+    private_host = (
+        host in {"localhost", "127.0.0.1", "::1", "postgres"}
+        or host.endswith(".railway.internal")
+    )
+    query = dict(url.query)
+    mode = query.get("sslmode")
+    if not private_host and mode == "require" and "ssl" not in query:
+        query["sslmode"] = "verify-full"
+        url = url.set(query=query)
+        return url.render_as_string(hide_password=False)
+    if (
+        not private_host
+        and had_appended_tls_suffix
+        and mode is None
+        and "ssl" not in query
+    ):
+        query["sslmode"] = "verify-full"
+        url = url.set(query=query)
+        return url.render_as_string(hide_password=False)
+    return database_url
 
 
 def _normalize_github_app_private_key(value: str | None) -> str | None:
@@ -190,8 +229,9 @@ class Settings:
             raise ValueError("Production DOCDRIFT_DATABASE_URL must be a PostgreSQL URL with a hostname.")
         private_database_host = database_host in {"localhost", "127.0.0.1", "::1", "postgres"} or database_host.endswith(".railway.internal")
         database_ssl_modes = parse_qs(database_url.query).get("sslmode", [])
-        if not private_database_host and not any(
-            mode in {"verify-ca", "verify-full"} for mode in database_ssl_modes
+        if not private_database_host and not (
+            len(database_ssl_modes) == 1
+            and database_ssl_modes[0] in {"verify-ca", "verify-full"}
         ):
             raise ValueError(
                 "Production DOCDRIFT_DATABASE_URL must verify PostgreSQL TLS with sslmode=verify-ca or verify-full."
@@ -222,11 +262,14 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         """Build settings from supported environment variables."""
+        environment = os.getenv("DOCDRIFT_ENVIRONMENT", "development").strip().lower()
         webhook_secret = os.getenv("DOCDRIFT_GITHUB_WEBHOOK_SECRET")
         app_id = os.getenv("DOCDRIFT_GITHUB_APP_ID")
         app_slug = os.getenv("DOCDRIFT_GITHUB_APP_SLUG")
         app_private_key = _github_app_private_key_from_env()
         database_url = os.getenv("DOCDRIFT_DATABASE_URL")
+        if database_url and environment == "production":
+            database_url = normalize_production_database_url(database_url.strip())
         redis_url = os.getenv("DOCDRIFT_REDIS_URL")
         llm_enabled = os.getenv("DOCDRIFT_LLM_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
         llm_provider = os.getenv("DOCDRIFT_LLM_PROVIDER", "anthropic").strip().lower()
@@ -241,7 +284,7 @@ class Settings:
         return cls(
             title=os.getenv("DOCDRIFT_API_TITLE", DEFAULT_TITLE).strip() or DEFAULT_TITLE,
             version=os.getenv("DOCDRIFT_API_VERSION", DEFAULT_VERSION).strip() or DEFAULT_VERSION,
-            environment=os.getenv("DOCDRIFT_ENVIRONMENT", "development").strip().lower(),
+            environment=environment,
             github_webhook_secret=webhook_secret
             if webhook_secret and webhook_secret.strip()
             else None,
