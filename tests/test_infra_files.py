@@ -87,6 +87,7 @@ class InfrastructureFileTests(unittest.TestCase):
     def test_dockerfile_installs_git_and_uses_non_root_user(self) -> None:
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
         self.assertRegex(dockerfile, r"apt-get install .*git")
+        self.assertRegex(dockerfile, r"apt-get install .*ca-certificates")
         self.assertRegex(dockerfile, r"(?m)^USER\s+docdrift\s*$")
         self.assertIn(".[api,llm]", dockerfile)
         self.assertIn(

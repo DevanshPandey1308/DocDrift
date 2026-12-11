@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from docdrift_api.config import Settings
@@ -10,6 +13,29 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 
 class DatabaseUrlTests(unittest.TestCase):
+    def test_verified_tls_uses_existing_system_ca_bundle_for_asyncpg(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            ca_bundle = Path(directory) / "system-ca-bundle.crt"
+            ca_bundle.write_text("test bundle placeholder", encoding="ascii")
+            with patch(
+                "docdrift_api.database.ssl.get_default_verify_paths",
+                return_value=SimpleNamespace(cafile=str(ca_bundle)),
+            ):
+                url = normalize_async_database_url(
+                    "postgresql://user:password@db.example/docdrift?sslmode=verify-full"
+                )
+
+        engine = create_async_engine(url)
+        try:
+            self.assertEqual(engine.url.query["ssl"], "verify-full")
+            self.assertIn("sslrootcert", engine.url.query)
+            self.assertEqual(engine.url.query["sslrootcert"], str(ca_bundle))
+            _, connect_args = engine.sync_engine.dialect.create_connect_args(engine.url)
+            self.assertEqual(connect_args["ssl"], "verify-full")
+            self.assertEqual(connect_args["sslrootcert"], str(ca_bundle))
+        finally:
+            engine.sync_engine.dispose()
+
     def test_normalization_maps_tls_mode_to_asyncpg_ssl_option(self) -> None:
         url = normalize_async_database_url(
             "postgresql://user:password@db.example/docdrift?sslmode=verify-full&application_name=docdrift"

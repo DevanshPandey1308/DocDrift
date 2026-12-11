@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ssl
+from pathlib import Path
+
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.ext.asyncio.engine import AsyncEngine
@@ -25,6 +28,13 @@ def normalize_async_database_url(database_url: str) -> str:
                 raise ValueError("DOCDRIFT_DATABASE_URL must specify at most one sslmode.")
             sslmode = sslmode[0]
         query["ssl"] = sslmode
+        if sslmode in {"verify-ca", "verify-full"} and "sslrootcert" not in query:
+            ca_bundle = ssl.get_default_verify_paths().cafile
+            if ca_bundle and Path(ca_bundle).is_file():
+                # asyncpg's libpq-compatible verify modes default to
+                # ~/.postgresql/root.crt instead of the system trust store.
+                # Point it at Python/OpenSSL's system bundle explicitly.
+                query["sslrootcert"] = ca_bundle
     url = url.set(query=query)
     return url.render_as_string(hide_password=False)
 
