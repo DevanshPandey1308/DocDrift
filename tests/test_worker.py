@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
 from unittest.mock import AsyncMock, patch
@@ -21,6 +25,36 @@ class FakeTransaction:
 
     async def __aexit__(self, *_: object) -> None:
         return None
+
+
+class WorkerImportTests(unittest.TestCase):
+    def test_production_worker_import_does_not_validate_api_only_settings(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("DOCDRIFT_") and key not in {"DATABASE_URL", "REDIS_URL"}
+        }
+        source_paths = [
+            root / "apps/api/src",
+            root / "apps/worker/src",
+            root / "packages/core/src",
+            root / "packages/cli/src",
+            root / "apps/mcp/src",
+        ]
+        environment["PYTHONPATH"] = os.pathsep.join(map(str, source_paths))
+        environment["DOCDRIFT_ENVIRONMENT"] = "production"
+        result = subprocess.run(
+            [sys.executable, "-c", "import docdrift_worker.worker"],
+            cwd=root,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Production configuration is missing", result.stderr)
 
 
 class FakeSession:
