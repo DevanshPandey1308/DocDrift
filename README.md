@@ -72,11 +72,11 @@ The API handles authentication, webhook intake, persistence, and job submission.
 
 **Dashboard overview** — Connected repositories, analysis activity, and feedback metrics.
 
-![DocDrift dashboard overview showing repository navigation, analysis metrics, connected repository, and recent pull request runs](docs/images/dashboard-overview.png)
+![DocDrift overview showing repository and pull request counts, fix acceptance, and feedback metrics](docs/images/dashboard-overview.png)
 
 **Drift analysis** — A completed pull request run with the documentation claim, source evidence, and verified correction preview.
 
-![DocDrift analysis for pull request 2 showing a default-value finding, its Python source evidence, and a verified correction suggestion](docs/images/drift-analysis.png)
+![DocDrift analysis for pull request 2 showing a default-value finding and its Python source evidence](docs/images/drift-analysis.png)
 
 **GitHub integration** — An existing pull request review comment shows the mismatch, evidence, verified suggestion, and passing check status.
 
